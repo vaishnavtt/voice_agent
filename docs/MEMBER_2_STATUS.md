@@ -2,9 +2,9 @@
 
 **Branch:** `feature/healthcare`  
 **Starting baseline commit:** `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`  
-**Latest published Member 2 commit:** `4fa5ecacfe0e6555499d795d26e78be44cc81db9`  
+**Latest published Member 2 commit (prior):** `9f8f3405c8a4ceb318931e72395efb35a097ea0a`  
 **Member 1 reference checkpoints inspected:** `8423b876923e6da379ccd43a756a68f923bf46cd` and `ce33928c663ef4deb4a87e3c219143bd6536cd5f` (`origin/feature/ai-companion`, read-only)  
-**Overall Verdict:** **PARTIAL** — Live Supabase PostgreSQL 17.12 verification **PASSED** (`202612020001_healthcare_core.sql` manually applied via SQL Editor; 2-account auth, cross-user RLS, direct Data API/RPC denial, composite FK enforcement, FastAPI CRUD, backend restart persistence, concurrent AI confirmation, and replay-after-delete all **PASSED**). Remaining items are migration-history reconciliation with Member 1, Supabase dashboard Security Advisor check, joint Member 1 AI branch integration, and final physical-device acceptance testing with the combined APK.
+**Overall Verdict:** **PARTIAL** — Backend (`39/39`), live Supabase 2-account RLS/CRUD/confirmation verification, and Android build/unit-tests/lint all **PASSED**. Security Advisor `rls_auto_enable()` permission tightening and CLI `migration repair` are documented below (blocked in this shell due to absent `supabase` CLI / `SUPABASE_ACCESS_TOKEN` / `SUPABASE_DB_URL` and pending explicit admin approval for `rls_auto_enable()`), and Leaked Password Protection requires a paid Supabase plan (not enabled on Free plan). Final joint integration & physical-device acceptance with Member 1's combined APK remain pending.
 
 ---
 
@@ -49,9 +49,23 @@
 
 ---
 
-## 4. Remaining Blockers & Required Approvals
+## 4. Security Advisor Review & Migration-History Reconciliation
 
-1. **Remote Migration Approval:** Confirm applying `supabase/migrations/202612020001_healthcare_core.sql` to `qelmpbgbxrxzguriqeme` (via Supabase Dashboard SQL Editor or authorized CLI/MCP).
-2. **Confirmed Synthetic Test Accounts:** Two confirmed email/password test accounts on `qelmpbgbxrxzguriqeme` (Account A and Account B) to verify live sign-in, cross-user RLS isolation, and caregiver/user separation.
-3. **Reconnect Physical Device (`SM_A546E`):** Reconnect over USB debugging to `adb install -r` the Supabase-configured `app-debug.apk`, run `adb reverse tcp:8000 tcp:8000`, and test signed-in Reminders, notifications (`Taken`/`Snooze`/`Skip`), `മലയാളം` + English handwriting, and `ACTION_DIAL`.
-4. **Git Commit & Push Approval:** Approve committing and pushing `feature/healthcare` to `origin/feature/healthcare`.
+- **Supabase Security Advisor (Dashboard snapshot):** 0 errors, 3 warnings, 0 info:
+  1. `Public Can Execute SECURITY DEFINER Function` — `public.rls_auto_enable()` (event trigger `ensure_rls`, `ddl_command_end`, enabled `O`). **Preserved** (do not delete or disable). Proposed narrowly scoped fix (pending explicit approval + admin DB connection):
+     ```sql
+     revoke execute on function public.rls_auto_enable() from public, anon, authenticated;
+     ```
+     Verify afterward inside a rolled-back transaction (`begin; create table public._tmp_rls_check (id int); select relrowsecurity from pg_class where relname = '_tmp_rls_check'; rollback;`) that `ensure_rls` still enables RLS automatically and `anon`/`authenticated` cannot execute `rls_auto_enable()`.
+  2. `Signed-In Users Can Execute SECURITY DEFINER Function` — same `public.rls_auto_enable()` event trigger.
+  3. `Leaked Password Protection Disabled` — Auth: **Free-plan limitation** (Supabase HaveIBeenPwned leaked-password protection requires Pro plan or higher; no paid upgrade performed).
+- **Migration-History Reconciliation:** `202612020001_healthcare_core.sql` was manually applied via SQL Editor and **must not be reapplied**. `supabase` CLI, `SUPABASE_ACCESS_TOKEN`, and `SUPABASE_DB_URL` are not configured in this shell. From an authorized machine linked to `qelmpbgbxrxzguriqeme`, verify and repair history metadata (without re-running SQL):
+  ```powershell
+  supabase migration list --linked
+  supabase migration repair --status applied 202612020001
+  ```
+
+## 5. Remaining Integration & Device Acceptance
+
+1. **Controlled Member 1 Integration:** Merge `feature/ai-companion` + `feature/healthcare` on Member 1's integration branch, wire `app.state.draft_store = ConversationDraftStoreAdapter(app.state.conversations.drafts)` in `backend/app/main.py` lifespan, and integrate `reportReminderSchedulingResult` on Android.
+2. **Physical-Device Acceptance (with Member 1's combined APK):** Live auth/logout, reminder CRUD (`once`/`daily`/`weekly`), background & locked-screen notifications (`Taken`/`Snooze`/`Skip`), EN/ML handwriting + offline recognition, Trusted Contacts + `ACTION_DIAL`, account-switch isolation, Malayalam voice, and joint AI confirmation.
