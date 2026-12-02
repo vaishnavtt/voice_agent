@@ -2,7 +2,8 @@ import re
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, HttpUrl, SecretStr, ValidationError, field_validator
+from pydantic import BeforeValidator, Field, HttpUrl, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_core import PydanticUseDefault
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +26,35 @@ class Settings(BaseSettings):
     supabase_publishable_key: Credential
     provider_timeout_seconds: float = Field(default=20, ge=1, le=25)
     max_transient_retries: int = Field(default=1, ge=0, le=1)
+    azure_speech_key: SecretStr | None = None
+    azure_speech_region: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9]{1,30}$")
+    azure_tts_voice_ml: str = Field(default="ml-IN-SobhanaNeural", pattern=r"^ml-IN-[A-Za-z0-9]{1,60}Neural$")
+    azure_tts_voice_en: str = Field(default="en-IN-NeerjaNeural", pattern=r"^en-IN-[A-Za-z0-9]{1,60}Neural$")
+
+    @field_validator("azure_speech_key", "azure_speech_region", mode="before")
+    @classmethod
+    def empty_speech_setting(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("azure_tts_voice_ml", "azure_tts_voice_en", mode="before")
+    @classmethod
+    def empty_speech_voice(cls, value: object) -> object:
+        if value == "":
+            raise PydanticUseDefault
+        return value
+
+    @field_validator("azure_speech_key")
+    @classmethod
+    def validate_speech_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value.get_secret_value()):
+            raise ValueError("invalid Azure Speech key format")
+        return value
+
+    @model_validator(mode="after")
+    def require_speech_credentials_pair(self) -> "Settings":
+        if (self.azure_speech_key is None) != (self.azure_speech_region is None):
+            raise ValueError("set both AZURE_SPEECH_KEY and AZURE_SPEECH_REGION")
+        return self
 
     @field_validator("supabase_url")
     @classmethod
@@ -52,5 +82,8 @@ def get_settings() -> Settings:
     try:
         return Settings()
     except ValidationError as exc:
-        fields = ", ".join(str(issue["loc"][0]) for issue in exc.errors(include_input=False))
+        fields = ", ".join(
+            ".".join(map(str, issue["loc"])) or "azure_speech_key/azure_speech_region"
+            for issue in exc.errors(include_input=False)
+        )
         raise RuntimeError(f"Missing or invalid backend settings: {fields}") from None

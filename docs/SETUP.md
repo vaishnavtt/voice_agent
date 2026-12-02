@@ -94,6 +94,26 @@ Use the bare model identifier in `GEMINI_MODEL` after confirming structured outp
 
 ### Azure Speech recognition and synthesis
 
+To enable the backend endpoints, install the updated dependencies from the repository root with `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt`. In your existing Azure Speech resource, open **Keys and Endpoint**. Put one resource key in `AZURE_SPEECH_KEY` and its location identifier (for example, `centralindia`) in `AZURE_SPEECH_REGION` in the ignored `backend/.env`. Restart the backend with the usual Gemini and Supabase configuration. Both Azure fields can stay empty for a typed-only backend. The default voices are `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`. Override them with `AZURE_TTS_VOICE_ML` and `AZURE_TTS_VOICE_EN` if needed.
+
+With the backend running, use a current Supabase test-user access token and the existing synthetic WAV fixtures to smoke-test both locales from the repository root in PowerShell 7:
+
+```powershell
+$accessToken = Read-Host 'Supabase test-user access token' -MaskInput
+$auth = @{ Authorization = "Bearer $accessToken" }
+foreach ($locale in 'ml-IN','en-IN') {
+    $text = if ($locale -eq 'ml-IN') { 'നമസ്കാരം. സുഖമാണോ?' } else { 'Good morning. How are you?' }
+    Invoke-RestMethod "http://127.0.0.1:8000/v1/speech/transcriptions?locale=$locale" -Method Post -Headers $auth -ContentType 'audio/wav' -InFile "provider-fixtures/$locale.wav"
+    $body = @{locale=$locale;text=$text} | ConvertTo-Json
+    $audio = Invoke-RestMethod 'http://127.0.0.1:8000/v1/speech/synthesis' -Method Post -Headers $auth -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+    [IO.File]::WriteAllBytes((Join-Path (Get-Location) "provider-fixtures/$locale-backend.wav"), [Convert]::FromBase64String($audio.audio_base64))
+    $audio | Select-Object locale,voice,duration_ms,@{n='Words';e={$_.word_timings.Count}},@{n='Visemes';e={$_.visemes.Count}}
+}
+Remove-Variable accessToken,auth
+```
+
+For direct diagnostics against Azure, use the following checks.
+
 Use an existing authorized Speech resource. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` privately in the PowerShell process. The commands use Azure public-cloud regional endpoints. For private or custom endpoints use the resource's documented paths and network access. Put synthetic, consented WAV fixtures in ignored `provider-fixtures/` at the repository root. Use mono PCM, 16-bit, 16 kHz. Record an English and a Malayalam utterance under 30 seconds.
 
 ```powershell

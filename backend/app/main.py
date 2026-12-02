@@ -17,11 +17,30 @@ from .config import Settings, get_settings
 from .conversation import ConversationService
 from .errors import ApiError, unauthorized
 from .providers import GeminiProvider
-from .schemas import MessageInput, MessageResponse
+from .schemas import (Locale, MessageInput, MessageResponse, SpeechSynthesisInput,
+                      SynthesisResponse, TranscriptionResponse)
+from .speech import AzureSpeech, SpeechRateLimit, read_wav, speech_unconfigured
 
 
 logger = logging.getLogger("uvicorn.error")
 TOKEN = re.compile(r"Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", re.I)
+
+
+async def authenticated_user(request: Request) -> UUID:
+    authorization = request.headers.get("authorization", "")
+    match = TOKEN.fullmatch(authorization) if len(authorization) <= 8192 else None
+    if not match:
+        raise unauthorized()
+    return await request.app.state.auth.authenticate(match[1])
+
+
+async def speech_for_request(request: Request) -> AzureSpeech:
+    user = await authenticated_user(request)
+    speech = request.app.state.speech
+    if speech is None:
+        raise speech_unconfigured()
+    request.app.state.speech_rate.check(user)
+    return speech
 
 
 def error_response(request_id: str, error: ApiError) -> JSONResponse:
@@ -58,7 +77,9 @@ class RequestBoundary:
             await send(message)
 
         try:
-            if scope["method"] == "POST" and scope["path"].startswith("/v1/conversations/"):
+            path = scope["path"]
+            if scope["method"] == "POST" and (path.startswith("/v1/conversations/")
+                                               or path.rstrip("/") == "/v1/speech/synthesis"):
                 content_type = Request(scope).headers.get("content-type", "").split(";", 1)[0]
                 if content_type.strip().lower() != "application/json":
                     raise ApiError(415, "INVALID_INPUT", "Send a JSON message.")
@@ -110,6 +131,8 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                      limits=httpx.Limits(max_connections=64)) as client:
             app.state.auth = SupabaseAuthenticator(client, config)
             app.state.conversations = ConversationService(GeminiProvider(client, config))
+            app.state.speech = AzureSpeech(client, config) if config.azure_speech_key is not None else None
+            app.state.speech_rate = SpeechRateLimit()
             yield
 
     app = FastAPI(title="Elder Companion", lifespan=lifespan)
@@ -133,14 +156,24 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
 
     @app.post("/v1/conversations/{conversation_id}/messages", response_model=MessageResponse)
     async def send_message(conversation_id: UUID, message: MessageInput, request: Request):
-        authorization = request.headers.get("authorization", "")
-        match = TOKEN.fullmatch(authorization) if len(authorization) <= 8192 else None
-        if not match:
-            raise unauthorized()
-        user = await request.app.state.auth.authenticate(match[1])
+        user = await authenticated_user(request)
         result = await request.app.state.conversations.send(user, conversation_id, message)
         return MessageResponse(request_id=request.state.request_id, conversation_id=conversation_id,
                                reply_text=result.reply_text, locale=message.locale)
+
+    @app.post("/v1/speech/transcriptions", response_model=TranscriptionResponse, openapi_extra={
+        "requestBody": {"required": True, "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
+    })
+    async def transcribe(request: Request, locale: Locale):
+        speech = await speech_for_request(request)
+        result = await speech.transcribe(await read_wav(request), locale)
+        return TranscriptionResponse(request_id=request.state.request_id, locale=locale, **result.model_dump())
+
+    @app.post("/v1/speech/synthesis", response_model=SynthesisResponse)
+    async def synthesize(request: Request, message: SpeechSynthesisInput):
+        speech = await speech_for_request(request)
+        result = await speech.synthesize(message.text, message.locale)
+        return SynthesisResponse(request_id=request.state.request_id, locale=message.locale, **result.model_dump())
 
     return app
 
