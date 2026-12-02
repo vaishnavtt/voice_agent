@@ -1,0 +1,148 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+import logging
+import re
+from time import monotonic
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+import httpx
+from starlette.exceptions import HTTPException
+
+from .auth import SupabaseAuthenticator
+from .config import Settings, get_settings
+from .conversation import ConversationService
+from .errors import ApiError, unauthorized
+from .providers import GeminiProvider
+from .schemas import MessageInput, MessageResponse
+
+
+logger = logging.getLogger("uvicorn.error")
+TOKEN = re.compile(r"Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", re.I)
+
+
+def error_response(request_id: str, error: ApiError) -> JSONResponse:
+    headers = {"Cache-Control": "no-store"}
+    if error.status == 401:
+        headers["WWW-Authenticate"] = "Bearer"
+    if error.status == 429:
+        headers["Retry-After"] = "60"
+    return JSONResponse({"error": {"code": error.code, "message": error.message,
+                                   "retryable": error.retryable},
+                         "request_id": request_id}, status_code=error.status, headers=headers)
+
+
+class RequestBoundary:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = str(uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        started = monotonic()
+        status = 0
+
+        async def send_with_id(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                message["headers"].append((b"x-request-id", request_id.encode("ascii")))
+                if scope["path"].startswith("/v1/") and status < 400:
+                    message["headers"].append((b"cache-control", b"no-store"))
+            await send(message)
+
+        try:
+            if scope["method"] == "POST" and scope["path"].startswith("/v1/conversations/"):
+                content_type = Request(scope).headers.get("content-type", "").split(";", 1)[0]
+                if content_type.strip().lower() != "application/json":
+                    raise ApiError(415, "INVALID_INPUT", "Send a JSON message.")
+                body = bytearray()
+                try:
+                    async with asyncio.timeout(5):
+                        while True:
+                            chunk = await receive()
+                            if chunk["type"] == "http.disconnect":
+                                return
+                            if len(body) + len(chunk["body"]) > 16_384:
+                                raise ApiError(413, "INVALID_INPUT", "The message is too large.")
+                            body.extend(chunk["body"])
+                            if not chunk.get("more_body"):
+                                break
+                except TimeoutError:
+                    raise ApiError(408, "TIMEOUT", "The message took too long to arrive.", True) from None
+
+                async def replay():
+                    nonlocal body
+                    if body is None:
+                        return await receive()
+                    data = bytes(body)
+                    body = None
+                    return {"type": "http.request", "body": data, "more_body": False}
+
+                await self.app(scope, replay, send_with_id)
+            else:
+                await self.app(scope, receive, send_with_id)
+        except ApiError as exc:
+            await error_response(request_id, exc)(scope, receive, send_with_id)
+        except Exception:
+            if status:
+                raise
+            await error_response(request_id, ApiError(500, "INTERNAL_ERROR", "Something went wrong."))(
+                scope, receive, send_with_id,
+            )
+        finally:
+            logger.info("request_id=%s status=%s elapsed_ms=%d",
+                        request_id, status, (monotonic() - started) * 1000)
+
+
+def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        config = settings if settings is not None else get_settings()
+        async with httpx.AsyncClient(transport=transport, follow_redirects=False,
+                                     timeout=httpx.Timeout(config.provider_timeout_seconds, connect=4),
+                                     limits=httpx.Limits(max_connections=64)) as client:
+            app.state.auth = SupabaseAuthenticator(client, config)
+            app.state.conversations = ConversationService(GeminiProvider(client, config))
+            yield
+
+    app = FastAPI(title="Elder Companion", lifespan=lifespan)
+    app.add_middleware(RequestBoundary)
+
+    @app.exception_handler(ApiError)
+    async def application_error(request: Request, exc: ApiError):
+        return error_response(request.state.request_id, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        return error_response(request.state.request_id, ApiError(422, "INVALID_INPUT", "Check the message fields."))
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        return error_response(request.state.request_id, ApiError(exc.status_code, "HTTP_ERROR", "Request unavailable."))
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/v1/conversations/{conversation_id}/messages", response_model=MessageResponse)
+    async def send_message(conversation_id: UUID, message: MessageInput, request: Request):
+        authorization = request.headers.get("authorization", "")
+        match = TOKEN.fullmatch(authorization) if len(authorization) <= 8192 else None
+        if not match:
+            raise unauthorized()
+        user = await request.app.state.auth.authenticate(match[1])
+        result = await request.app.state.conversations.send(user, conversation_id, message)
+        return MessageResponse(request_id=request.state.request_id, conversation_id=conversation_id,
+                               reply_text=result.reply_text, locale=message.locale)
+
+    return app
+
+
+app = create_app()

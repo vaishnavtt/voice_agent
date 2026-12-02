@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">എൽഡർ കമ്പാനിയൻ</string>
+    <string name="home">മുഖപ്പേജ്</string>
+    <string name="welcome">എങ്ങനെ സഹായിക്കാം?</string>
+    <string name="companion">എഐ സഹായി</string>
+    <string name="type">ടൈപ്പ് ചെയ്യുക</string>
+    <string name="talk">സംസാരിക്കുക</string>
+    <string name="write">എഴുതുക</string>
+    <string name="reminders">ഓർമ്മപ്പെടുത്തലുകൾ</string>
+    <string name="help">സഹായം</string>
+    <string name="upcoming">ഈ പതിപ്പിൽ ലഭ്യമല്ല</string>
+    <string name="language">ഭാഷ</string>
+    <string name="reduced_motion">ചലനം കുറയ്ക്കുക</string>
+    <string name="conversation">സംഭാഷണം</string>
+    <string name="disclosure">മറുപടി ലഭിക്കാൻ നിങ്ങൾ ടൈപ്പ് ചെയ്യുന്ന സന്ദേശങ്ങളും സമീപകാല സംഭാഷണവും സെർവറിലേക്കും Gemini-യിലേക്കും അയയ്ക്കും. ഈ ഡെമോയിൽ സാങ്കൽപ്പിക വിവരങ്ങൾ ഉപയോഗിക്കുക.</string>
+    <string name="email">ഇമെയിൽ</string>
+    <string name="password">പാസ്‌വേഡ്</string>
+    <string name="sign_in">പ്രവേശിക്കുക</string>
+    <string name="sign_out">പുറത്തുകടക്കുക</string>
+    <string name="message">നിങ്ങളുടെ സന്ദേശം</string>
+    <string name="send">അയയ്ക്കുക</string>
+    <string name="cancel">റദ്ദാക്കുക</string>
+    <string name="waiting">മറുപടിക്കായി കാത്തിരിക്കുന്നു…</string>
+    <string name="signing_in">പ്രവേശിക്കുന്നു…</string>
+    <string name="you">നിങ്ങൾ</string>
+    <string name="start">തുടങ്ങാൻ ഒരു സന്ദേശം ടൈപ്പ് ചെയ്യുക.</string>
+    <string name="error_setup">ഈ പതിപ്പിൽ കണക്ഷൻ ക്രമീകരണങ്ങൾ ലഭ്യമല്ല.</string>
+    <string name="error_sign_in">ഇമെയിലും പാസ്‌വേഡും പരിശോധിക്കുക.</string>
+    <string name="error_session">നിങ്ങളുടെ സെഷൻ അവസാനിച്ചു. വീണ്ടും പ്രവേശിക്കുക.</string>
+    <string name="error_offline">സെർവറുമായി ബന്ധപ്പെടാനായില്ല. കണക്ഷൻ പരിശോധിക്കുക.</string>
+    <string name="error_timeout">സേവനം മറുപടി നൽകാൻ വൈകി. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="error_busy">സേവനം തിരക്കിലാണ്. അൽപ്പസമയം കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="error_invalid">സന്ദേശം പരിശോധിക്കുകയോ മറ്റൊരു രീതിയിൽ എഴുതുകയോ ചെയ്യുക.</string>
+    <string name="error_service">സേവനം താൽക്കാലികമായി ലഭ്യമല്ല.</string>
+    <string name="english">English</string>
+    <string name="malayalam">മലയാളം</string>
+</resources>

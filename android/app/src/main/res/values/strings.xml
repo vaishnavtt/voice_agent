@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">Elder Companion</string>
+    <string name="home">Home</string>
+    <string name="welcome">How can I help?</string>
+    <string name="companion">AI companion</string>
+    <string name="type">Type</string>
+    <string name="talk">Talk</string>
+    <string name="write">Write</string>
+    <string name="reminders">Reminders</string>
+    <string name="help">Help</string>
+    <string name="upcoming">Unavailable in this build</string>
+    <string name="language">Language</string>
+    <string name="reduced_motion">Reduce motion</string>
+    <string name="conversation">Conversation</string>
+    <string name="disclosure">Your typed messages and recent conversation are sent to the server and Gemini for replies. Use fictional details in this demo.</string>
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_out">Sign out</string>
+    <string name="message">Your message</string>
+    <string name="send">Send</string>
+    <string name="cancel">Cancel</string>
+    <string name="waiting">Waiting for a reply…</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="you">You</string>
+    <string name="start">Type a message to start.</string>
+    <string name="error_setup">This build is missing connection settings.</string>
+    <string name="error_sign_in">Check your email and password.</string>
+    <string name="error_session">Your session ended. Sign in again.</string>
+    <string name="error_offline">Could not reach the server. Check your connection.</string>
+    <string name="error_timeout">The service took too long. Try again.</string>
+    <string name="error_busy">The service is busy. Wait a moment and try again.</string>
+    <string name="error_invalid">Check your message or try rephrasing it.</string>
+    <string name="error_service">The service is temporarily unavailable.</string>
+    <string name="english">English</string>
+    <string name="malayalam">മലയാളം</string>
+</resources>
