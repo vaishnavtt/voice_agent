@@ -13,6 +13,7 @@ import httpx
 from starlette.exceptions import HTTPException
 
 from .auth import SupabaseAuthenticator
+from .care import CareStoreProtocol, DraftStoreProtocol, SupabaseCareStore, create_care_router
 from .config import Settings, get_settings
 from .conversation import ConversationService
 from .errors import ApiError, unauthorized
@@ -58,7 +59,7 @@ class RequestBoundary:
             await send(message)
 
         try:
-            if scope["method"] == "POST" and scope["path"].startswith("/v1/conversations/"):
+            if scope["method"] in ("POST", "PATCH") and scope["path"].startswith(("/v1/conversations/", "/v1/care/", "/v1/action-drafts/")):
                 content_type = Request(scope).headers.get("content-type", "").split(";", 1)[0]
                 if content_type.strip().lower() != "application/json":
                     raise ApiError(415, "INVALID_INPUT", "Send a JSON message.")
@@ -101,7 +102,13 @@ class RequestBoundary:
                         request_id, status, (monotonic() - started) * 1000)
 
 
-def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    care_store: CareStoreProtocol | None = None,
+    draft_store: DraftStoreProtocol | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config = settings if settings is not None else get_settings()
@@ -110,10 +117,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                      limits=httpx.Limits(max_connections=64)) as client:
             app.state.auth = SupabaseAuthenticator(client, config)
             app.state.conversations = ConversationService(GeminiProvider(client, config))
+            app.state.care_store = care_store if care_store is not None else SupabaseCareStore(client, config)
+            app.state.draft_store = draft_store
             yield
 
     app = FastAPI(title="Elder Companion", lifespan=lifespan)
     app.add_middleware(RequestBoundary)
+    app.include_router(create_care_router())
 
     @app.exception_handler(ApiError)
     async def application_error(request: Request, exc: ApiError):

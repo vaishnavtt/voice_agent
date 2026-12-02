@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     gemini_model: str = Field(pattern=r"^gemini-[a-zA-Z0-9._-]{1,80}$")
     supabase_url: HttpUrl
     supabase_publishable_key: Credential
+    supabase_secret_key: SecretStr | None = None
     provider_timeout_seconds: float = Field(default=20, ge=1, le=25)
     max_transient_retries: int = Field(default=1, ge=0, le=1)
 
@@ -41,6 +42,18 @@ class Settings(BaseSettings):
         if not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", value.get_secret_value()):
             raise ValueError("Supabase publishable key required")
         return value
+
+    @field_validator("supabase_secret_key")
+    @classmethod
+    def verify_secret_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value().strip()
+        if not raw:
+            return None
+        if raw.startswith("sb_publishable_"):
+            raise ValueError("Server-only Supabase secret key required")
+        return SecretStr(raw)
 
     @property
     def auth_url(self) -> str:

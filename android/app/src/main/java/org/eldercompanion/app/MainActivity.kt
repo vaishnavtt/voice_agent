@@ -38,6 +38,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import java.util.Locale
+import org.eldercompanion.app.handwriting.HandwritingScreen
+import org.eldercompanion.app.healthcare.EmergencyHelpScreen
+import org.eldercompanion.app.healthcare.RemindersScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,41 +68,75 @@ private fun CompanionApp(model: CompanionModel) {
         context.createConfigurationContext(configuration).resources
     }
     val label: (Int) -> String = { resources.getString(it) }
-    BackHandler(model.inConversation) { model.inConversation = false }
+    BackHandler(model.currentScreen != AppScreen.HOME) { model.currentScreen = AppScreen.HOME }
     Scaffold { padding ->
         val frame = Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)
-        if (model.inConversation) {
-            ConversationScreen(model, label, frame.imePadding())
-        } else {
-            Column(frame.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(label(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                CompanionFace(model.reducedMotion, model.busy)
-                Text(label(R.string.companion), style = MaterialTheme.typography.bodyLarge)
-                Text(label(R.string.welcome), Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium)
-                Text(label(R.string.language), style = MaterialTheme.typography.titleLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for ((code, name) in listOf("en-IN" to R.string.english, "ml-IN" to R.string.malayalam)) {
-                        FilterChip(model.locale == code, { model.locale = code },
-                            { Text(label(name)) }, modifier = Modifier.heightIn(min = 52.dp))
+        when (model.currentScreen) {
+            AppScreen.CONVERSATION -> ConversationScreen(model, label, frame.imePadding())
+            AppScreen.WRITE -> HandwritingScreen(
+                locale = model.locale,
+                onLocaleChange = { model.locale = it },
+                label = label,
+                onBack = { model.currentScreen = AppScreen.HOME },
+                onSendToConversation = { model.submitHandwriting(it) },
+                modifier = frame.imePadding(),
+            )
+            AppScreen.REMINDERS -> RemindersScreen(
+                ownerId = model.ownerId,
+                pendingProposal = model.pendingProposal,
+                onClearProposal = model::clearPendingProposal,
+                label = label,
+                onBack = { model.currentScreen = AppScreen.HOME },
+                modifier = frame.imePadding(),
+            )
+            AppScreen.HELP -> EmergencyHelpScreen(
+                ownerId = model.ownerId,
+                label = label,
+                onBack = { model.currentScreen = AppScreen.HOME },
+                modifier = frame.imePadding(),
+            )
+            AppScreen.HOME -> {
+                Column(frame.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(label(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                    CompanionFace(model.reducedMotion, model.busy)
+                    Text(label(R.string.companion), style = MaterialTheme.typography.bodyLarge)
+                    Text(label(R.string.welcome), Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineMedium)
+                    Text(label(R.string.language), style = MaterialTheme.typography.titleLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for ((code, name) in listOf("en-IN" to R.string.english, "ml-IN" to R.string.malayalam)) {
+                            FilterChip(model.locale == code, { model.locale = code },
+                                { Text(label(name)) }, modifier = Modifier.heightIn(min = 52.dp))
+                        }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(label(R.string.reduced_motion), Modifier.weight(1f))
-                    Switch(model.reducedMotion, { model.reducedMotion = it },
-                        modifier = Modifier.semantics {
-                            contentDescription = label(R.string.reduced_motion)
-                        })
-                }
-                Button({ model.inConversation = true }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                    Text(label(R.string.type), style = MaterialTheme.typography.titleLarge)
-                }
-                for (name in listOf(R.string.talk, R.string.write, R.string.reminders, R.string.help)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label(R.string.reduced_motion), Modifier.weight(1f))
+                        Switch(model.reducedMotion, { model.reducedMotion = it },
+                            modifier = Modifier.semantics {
+                                contentDescription = label(R.string.reduced_motion)
+                            })
+                    }
+                    Button({ model.currentScreen = AppScreen.CONVERSATION }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                        Text(label(R.string.type), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Button({ model.currentScreen = AppScreen.WRITE }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                        Text(label(R.string.write), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Button({ model.currentScreen = AppScreen.REMINDERS }, Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                        Text(label(R.string.reminders), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Button(
+                        { model.currentScreen = AppScreen.HELP },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                    ) {
+                        Text(label(R.string.help), style = MaterialTheme.typography.titleLarge)
+                    }
                     Column(Modifier.fillMaxWidth()) {
                         OutlinedButton({}, Modifier.fillMaxWidth().heightIn(min = 60.dp), enabled = false) {
-                            Text(label(name), style = MaterialTheme.typography.titleLarge)
+                            Text(label(R.string.talk), style = MaterialTheme.typography.titleLarge)
                         }
                         Text(label(R.string.upcoming), style = MaterialTheme.typography.bodyMedium)
                     }
@@ -114,7 +151,7 @@ private fun CompanionApp(model: CompanionModel) {
 private fun ConversationScreen(model: CompanionModel, label: (Int) -> String, modifier: Modifier) {
     Column(modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ model.inConversation = false }, Modifier.heightIn(min = 52.dp)) {
+            OutlinedButton({ model.currentScreen = AppScreen.HOME }, Modifier.heightIn(min = 52.dp)) {
                 Text(label(R.string.home))
             }
             if (model.signedIn) {
@@ -145,6 +182,14 @@ private fun ConversationScreen(model: CompanionModel, label: (Int) -> String, mo
                 Text(label(R.string.disclosure), style = MaterialTheme.typography.bodyLarge)
                 SignIn(model, label)
                 Status(model, label, notice)
+            if (model.pendingProposal != null) {
+                Button(
+                    { model.currentScreen = AppScreen.REMINDERS },
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) {
+                    Text(label(R.string.review_ai_proposal))
+                }
+            }
             }
         } else {
             val scroll = rememberLazyListState()
@@ -167,6 +212,14 @@ private fun ConversationScreen(model: CompanionModel, label: (Int) -> String, mo
                 }
             }
             Status(model, label, notice)
+            if (model.pendingProposal != null) {
+                Button(
+                    { model.currentScreen = AppScreen.REMINDERS },
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) {
+                    Text(label(R.string.review_ai_proposal))
+                }
+            }
             OutlinedTextField(model.draft, { if (it.length <= 2000) model.draft = it },
                 Modifier.fillMaxWidth(), enabled = !model.busy, maxLines = 3,
                 label = { Text(label(R.string.message)) })

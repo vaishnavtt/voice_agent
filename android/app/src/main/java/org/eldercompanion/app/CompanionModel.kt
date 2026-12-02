@@ -8,18 +8,20 @@ import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.eldercompanion.app.healthcare.ValidatedReminderProposal
 
+internal enum class AppScreen { HOME, CONVERSATION, WRITE, REMINDERS, HELP }
 internal data class Message(val user: Boolean, val text: String)
 
 internal class CompanionModel : ViewModel() {
     private val api = Api()
-    private var token: String? = null
+    private var session: AuthSession? = null
     private var conversationId = UUID.randomUUID()
     private var work: Job? = null
 
     var locale by mutableStateOf("en-IN")
     var reducedMotion by mutableStateOf(false)
-    var inConversation by mutableStateOf(false)
+    var currentScreen by mutableStateOf(AppScreen.HOME)
     var draft by mutableStateOf("")
     var history by mutableStateOf(emptyList<Message>())
         private set
@@ -27,25 +29,52 @@ internal class CompanionModel : ViewModel() {
         private set
     var signedIn by mutableStateOf(false)
         private set
+    var ownerId by mutableStateOf<String?>(null)
+        private set
+    var pendingProposal by mutableStateOf<ValidatedReminderProposal?>(null)
+        private set
     var failure by mutableStateOf<Failure?>(null)
         private set
 
     fun signIn(email: String, password: String) = start {
-        token = api.signIn(email.trim(), password)
+        val newSession = api.signIn(email.trim(), password)
+        session = newSession
+        ownerId = newSession.userId
         conversationId = UUID.randomUUID()
         signedIn = true
     }
 
     fun send() {
-        val accessToken = token ?: return
+        val activeSession = session ?: return
+        val nowSec = System.currentTimeMillis() / 1000L
+        if (nowSec >= activeSession.expiresAtEpochSec) {
+            clearSession()
+            failure = Failure.SESSION
+            return
+        }
         val text = draft.trim()
         if (text.isEmpty() || text.length > 2000) return
         val language = locale
         start {
-            val reply = api.send(accessToken, conversationId, text, language)
-            history = (history + listOf(Message(true, text), Message(false, reply))).takeLast(12)
+            val reply = api.send(activeSession.accessToken, conversationId, text, language)
+            history = (history + listOf(Message(true, text), Message(false, reply.replyText))).takeLast(12)
             draft = ""
+            if (reply.proposal != null) {
+                pendingProposal = reply.proposal
+            }
         }
+    }
+
+    fun submitHandwriting(text: String) {
+        draft = text.take(2000)
+        currentScreen = AppScreen.CONVERSATION
+        if (signedIn && draft.isNotBlank()) {
+            send()
+        }
+    }
+
+    fun clearPendingProposal() {
+        pendingProposal = null
     }
 
     fun cancel() {
@@ -54,13 +83,19 @@ internal class CompanionModel : ViewModel() {
     }
 
     fun signOut() {
+        val activeToken = session?.accessToken
         cancel()
         clearSession()
+        if (activeToken != null) {
+            viewModelScope.launch { api.signOut(activeToken) }
+        }
     }
 
     private fun clearSession() {
-        token = null
+        session = null
+        ownerId = null
         signedIn = false
+        pendingProposal = null
         conversationId = UUID.randomUUID()
         history = emptyList()
         draft = ""
