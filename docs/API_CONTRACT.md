@@ -8,7 +8,7 @@
 {"text":"Hello","locale":"en-IN","source":"typed"}
 ```
 
-Locales are `en-IN` and `ml-IN`. Text is trimmed, 1–2,000 characters, and the wire body is limited to 16 KiB. Unknown fields are rejected. Only typed input is accepted. Error example:
+Locales are `en-IN` and `ml-IN`. Text is trimmed, 1–2,000 characters, and the wire body is limited to 16 KiB. Unknown fields are rejected. `source` is `typed`, `voice`, or `handwriting`. The latter two contain editable text that the user has explicitly sent. All three share the same conversation UUID and authenticated account. Error example:
 
 ```json
 {"error":{"code":"UNAUTHORIZED","message":"Sign in to continue.","retryable":false},"request_id":"uuid"}
@@ -26,3 +26,7 @@ Both endpoints require a Supabase bearer token and use the same request IDs, err
 - `POST /v1/speech/synthesis` accepts JSON such as `{"locale":"en-IN","text":"Good morning."}`. Text is trimmed and limited to 1,000 characters. Returns `request_id`, `locale`, `voice`, `content_type` (`audio/wav`), `audio_base64` (mono 16-bit PCM at 16 kHz), `duration_ms`, `word_timings` (`offset_ms`, `duration_ms`), and `visemes` (`offset_ms`, `viseme_id`). Offsets are relative to the start of the audio. Timing lists can be empty depending on the voice and Azure response.
 
 The endpoints share a limit of ten requests per user per minute. Missing Azure configuration returns `503 PROVIDER_CONFIGURATION_ERROR`. Provider errors are sanitized and deadlines return `504 TIMEOUT`. The backend does not retry Speech calls automatically.
+
+The Android handwriting adapter can call `CompanionModel.prepareConfirmedInput(text, InputSource.HANDWRITING, locale)` with an accepted candidate to open the shared editable preview. Only Send submits it. The method returns false if the account is signed out, a request is active, an existing draft would be replaced, or the input is invalid. The app shell owns navigation and the conversation model owns the account token and UUID. Feature controllers can use `withAuthenticatedSession { bearer -> request(bearer) }` for a scoped request. A session change discards the old request result. Keep the bearer inside the request and launch from a lifecycle-bound scope.
+
+The currently shipped conversation response still has `action: null`. A future reminder proposal must use the agreed server-created draft ID and version and be handed to the healthcare confirmation screen. Generating a reply, submitting handwriting or playing audio does not confirm a draft or save a reminder.

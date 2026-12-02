@@ -34,4 +34,25 @@
     <string name="error_service">സേവനം താൽക്കാലികമായി ലഭ്യമല്ല.</string>
     <string name="english">English</string>
     <string name="malayalam">മലയാളം</string>
+    <string name="mute">ശബ്ദം നിർത്തുക</string>
+    <string name="unmute">ശബ്ദം ഓണാക്കുക</string>
+    <string name="listening">കേൾക്കുന്നു</string>
+    <string name="transcribing">സംസാരം തിരിച്ചറിയുന്നു…</string>
+    <string name="preparing_audio">ശബ്ദം തയ്യാറാക്കുന്നു…</string>
+    <string name="speaking">സംസാരിക്കുന്നു</string>
+    <string name="paused">ശബ്ദം ഇടയ്ക്ക് നിർത്തി</string>
+    <string name="stop_recording">റെക്കോർഡിംഗ് അവസാനിപ്പിക്കുക</string>
+    <string name="stop_speaking">സംസാരം നിർത്തുക</string>
+    <string name="pause_audio">താൽക്കാലികമായി നിർത്തുക</string>
+    <string name="resume_audio">തുടരുക</string>
+    <string name="replay">മറുപടി വീണ്ടും കേൾക്കുക</string>
+    <string name="retry">വീണ്ടും ശ്രമിക്കുക</string>
+    <string name="transcript">തിരിച്ചറിഞ്ഞ വാചകം — അയയ്ക്കും മുമ്പ് തിരുത്താം</string>
+    <string name="handwriting_preview">കൈയെഴുത്ത് — അയയ്ക്കും മുമ്പ് തിരുത്താം</string>
+    <string name="speech_disclosure">റെക്കോർഡിംഗുകളും ശബ്ദമായി വായിക്കാനുള്ള വാചകവും Azure Speech-ലേക്ക് അയയ്ക്കും.</string>
+    <string name="error_mic_permission">സംസാരിക്കാൻ ആപ്പ് ക്രമീകരണങ്ങളിൽ മൈക്രോഫോൺ അനുമതി നൽകുക. ടൈപ്പ് ചെയ്യാനും കഴിയും.</string>
+    <string name="error_recording">റെക്കോർഡിംഗ് പൂർത്തിയാക്കാൻ കഴിഞ്ഞില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="error_no_speech">സംസാരം കണ്ടെത്തിയില്ല. വീണ്ടും റെക്കോർഡ് ചെയ്യുക.</string>
+    <string name="error_playback">ശബ്ദം നിർത്തി. മറുപടി വീണ്ടും കേൾക്കാം.</string>
+    <string name="error_speech">ശബ്ദസേവനം ലഭ്യമല്ല. ടൈപ്പ് ചെയ്യാനും മറുപടി വായിക്കാനും കഴിയും.</string>
 </resources>

@@ -1,15 +1,22 @@
 package org.eldercompanion.app
 
+import org.eldercompanion.app.speech.SpeechAudio
+import org.eldercompanion.app.speech.VisemeCue
+import org.eldercompanion.app.speech.WaveAudio
+import org.eldercompanion.app.speech.WordCue
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.util.UUID
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,10 +27,21 @@ import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
 
-internal enum class Failure { SETUP, SIGN_IN, SESSION, OFFLINE, TIMEOUT, BUSY, INVALID, SERVICE }
+internal enum class Failure {
+    SETUP, SIGN_IN, SESSION, OFFLINE, TIMEOUT, BUSY, INVALID, SERVICE,
+    MICROPHONE_PERMISSION, RECORDING, NO_SPEECH, PLAYBACK, SPEECH,
+}
+internal enum class InputSource(val wireValue: String) { TYPED("typed"), VOICE("voice"), HANDWRITING("handwriting") }
 internal class ApiFailure(val reason: Failure) : Exception()
 
-internal class Api {
+internal interface CompanionBackend {
+    suspend fun signIn(email: String, password: String): String
+    suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): String
+    suspend fun transcribe(token: String, wav: ByteArray, locale: String): String
+    suspend fun synthesize(token: String, text: String, locale: String): SpeechAudio
+}
+
+internal class Api : CompanionBackend {
     private val client = OkHttpClient.Builder()
         .callTimeout(35, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
@@ -32,7 +50,7 @@ internal class Api {
         .build()
     private val json = "application/json".toMediaType()
 
-    suspend fun signIn(email: String, password: String): String {
+    override suspend fun signIn(email: String, password: String): String {
         if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) {
             throw ApiFailure(Failure.SETUP)
         }
@@ -41,7 +59,7 @@ internal class Api {
         val request = Request.Builder().url("$url/auth/v1/token?grant_type=password")
             .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
             .post(data.toString().toRequestBody(json)).build()
-        val response = execute(request) { status ->
+        val response = execute(request) { status, _ ->
             when (status) {
                 400, 401, 403 -> Failure.SIGN_IN
                 429 -> Failure.BUSY
@@ -51,22 +69,12 @@ internal class Api {
         return response.optString("access_token").ifBlank { throw ApiFailure(Failure.SERVICE) }
     }
 
-    suspend fun send(token: String, id: UUID, text: String, locale: String): String {
-        val url = BuildConfig.API_BASE_URL.trimEnd('/')
-        if (url.isBlank()) throw ApiFailure(Failure.SETUP)
-        val data = JSONObject().put("text", text).put("locale", locale).put("source", "typed")
-        val request = Request.Builder().url("$url/v1/conversations/$id/messages")
-            .header("Authorization", "Bearer $token")
+    override suspend fun send(token: String, id: UUID, text: String, locale: String,
+                              source: InputSource): String {
+        val data = JSONObject().put("text", text).put("locale", locale).put("source", source.wireValue)
+        val request = backend(token, "/v1/conversations/$id/messages")
             .post(data.toString().toRequestBody(json)).build()
-        val response = execute(request) { status ->
-            when (status) {
-                401 -> Failure.SESSION
-                409, 429 -> Failure.BUSY
-                413, 415, 422 -> Failure.INVALID
-                504 -> Failure.TIMEOUT
-                else -> Failure.SERVICE
-            }
-        }
+        val response = execute(request, onError = ::backendFailure)
         val reply = response.opt("reply_text") as? String
         if (response.optString("conversation_id") != id.toString() ||
             response.optString("locale") != locale || !response.has("action") ||
@@ -75,7 +83,72 @@ internal class Api {
         return reply
     }
 
-    private suspend fun execute(request: Request, onError: (Int) -> Failure): JSONObject =
+    override suspend fun transcribe(token: String, wav: ByteArray, locale: String): String {
+        val request = backend(token, "/v1/speech/transcriptions?locale=$locale")
+            .post(wav.toRequestBody("audio/wav".toMediaType())).build()
+        val response = execute(request, onError = ::speechFailure)
+        val text = response.opt("text") as? String
+        if (response.optString("locale") != locale || text.isNullOrBlank() ||
+            text.codePointCount(0, text.length) > 2000) throw ApiFailure(Failure.INVALID)
+        return text
+    }
+
+    override suspend fun synthesize(token: String, text: String, locale: String): SpeechAudio {
+        val body = JSONObject().put("text", text).put("locale", locale)
+        val request = backend(token, "/v1/speech/synthesis")
+            .post(body.toString().toRequestBody(json)).build()
+        val response = execute(request, limit = 5_000_000, onError = ::speechFailure)
+        return withContext(Dispatchers.Default) { decodeSpeech(response, locale) }
+    }
+
+    private fun decodeSpeech(response: JSONObject, locale: String): SpeechAudio {
+        if (response.optString("locale") != locale || response.optString("content_type") != "audio/wav") {
+            throw ApiFailure(Failure.SPEECH)
+        }
+        val pcm = try {
+            WaveAudio.decode(Base64.getDecoder().decode(response.optString("audio_base64")))
+        } catch (_: IllegalArgumentException) {
+            throw ApiFailure(Failure.SPEECH)
+        }
+        val visemes = response.optJSONArray("visemes")
+        val words = response.optJSONArray("word_timings")
+        return SpeechAudio(pcm, buildList {
+            for (i in 0 until (visemes?.length() ?: 0).coerceAtMost(8000)) {
+                val cue = visemes?.optJSONObject(i) ?: continue
+                val offset = cue.optLong("offset_ms", -1)
+                val id = cue.optInt("viseme_id", -1)
+                if (offset >= 0 && id in 0..21) add(VisemeCue(offset, id))
+            }
+        }, buildList {
+            for (i in 0 until (words?.length() ?: 0).coerceAtMost(1000)) {
+                val cue = words?.optJSONObject(i) ?: continue
+                val offset = cue.optLong("offset_ms", -1)
+                val duration = cue.optLong("duration_ms", -1)
+                if (offset >= 0 && duration >= 0) add(WordCue(offset, duration))
+            }
+        })
+    }
+
+    private fun backend(token: String, path: String): Request.Builder {
+        val url = BuildConfig.API_BASE_URL.trimEnd('/')
+        if (url.isBlank()) throw ApiFailure(Failure.SETUP)
+        return Request.Builder().url(url + path).header("Authorization", "Bearer $token")
+    }
+
+    private fun backendFailure(status: Int, code: String?): Failure = when {
+        code == "NO_SPEECH" -> Failure.NO_SPEECH
+        status == 401 -> Failure.SESSION
+        status in listOf(409, 429) -> Failure.BUSY
+        status in listOf(413, 415, 422) -> Failure.INVALID
+        status in listOf(408, 504) -> Failure.TIMEOUT
+        else -> Failure.SERVICE
+    }
+
+    private fun speechFailure(status: Int, code: String?): Failure =
+        backendFailure(status, code).let { if (it == Failure.SERVICE) Failure.SPEECH else it }
+
+    private suspend fun execute(request: Request, limit: Long = 65_536,
+                                onError: (Int, String?) -> Failure): JSONObject =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -92,10 +165,15 @@ internal class Api {
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         response.use {
-                            if (!it.isSuccessful) throw ApiFailure(onError(it.code))
                             val body = it.body ?: throw ApiFailure(Failure.SERVICE)
                             val source = body.source()
-                            if (source.request(65_537)) throw ApiFailure(Failure.SERVICE)
+                            if (!it.isSuccessful) {
+                                val code = if (!source.request(8193)) {
+                                    runCatching { JSONObject(source.readUtf8()).optJSONObject("error")?.optString("code") }.getOrNull()
+                                } else null
+                                throw ApiFailure(onError(it.code, code))
+                            }
+                            if (source.request(limit + 1)) throw ApiFailure(Failure.SERVICE)
                             continuation.resume(JSONObject(source.readUtf8()))
                         }
                     } catch (e: ApiFailure) {

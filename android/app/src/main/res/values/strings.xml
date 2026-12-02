@@ -34,4 +34,25 @@
     <string name="error_service">The service is temporarily unavailable.</string>
     <string name="english">English</string>
     <string name="malayalam">മലയാളം</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="listening">Listening</string>
+    <string name="transcribing">Recognizing speech…</string>
+    <string name="preparing_audio">Preparing speech…</string>
+    <string name="speaking">Speaking</string>
+    <string name="paused">Playback paused</string>
+    <string name="stop_recording">Finish recording</string>
+    <string name="stop_speaking">Stop speaking</string>
+    <string name="pause_audio">Pause</string>
+    <string name="resume_audio">Resume</string>
+    <string name="replay">Replay reply</string>
+    <string name="retry">Try again</string>
+    <string name="transcript">Recognized text — edit before sending</string>
+    <string name="handwriting_preview">Handwriting text — edit before sending</string>
+    <string name="speech_disclosure">Recordings and text spoken aloud are sent to Azure Speech.</string>
+    <string name="error_mic_permission">Allow microphone access in app settings to use Talk. You can still type.</string>
+    <string name="error_recording">Could not start or finish recording. Try again.</string>
+    <string name="error_no_speech">No speech was detected. Try recording again.</string>
+    <string name="error_playback">Audio stopped. You can replay the reply.</string>
+    <string name="error_speech">Speech service is unavailable. You can still type and read replies.</string>
 </resources>

@@ -13,7 +13,7 @@ class MessageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: InputText
     locale: Locale
-    source: Literal["typed"]
+    source: Literal["typed", "voice", "handwriting"]
 
 
 class ConversationResult(BaseModel):

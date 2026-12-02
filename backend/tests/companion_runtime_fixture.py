@@ -1,0 +1,73 @@
+"""Explicit localhost-only instrumentation fixture. No external provider calls."""
+from base64 import b64encode
+from io import BytesIO
+import json
+from math import pi, sin
+from pathlib import Path
+import struct
+import wave
+
+import httpx
+
+from app.config import Settings
+from app.main import create_app
+from app.schemas import SpeechTiming, SynthesisResult, Viseme
+from app.speech import AzureSpeech
+
+
+OWNER = "f932441f-317c-4769-9155-0dfaf35bda11"
+RATE = 16000
+
+
+def provider(request: httpx.Request) -> httpx.Response:
+    if request.url.host == "test.supabase.co":
+        return httpx.Response(200, json={"id": OWNER})
+    if request.url.host == "centralindia.stt.speech.microsoft.com":
+        with wave.open(BytesIO(request.content)) as audio:
+            assert audio.getframerate() == RATE and audio.getnchannels() == 1
+            assert audio.getsampwidth() == 2 and audio.getnframes() > 0
+        locale = request.url.params["language"]
+        return httpx.Response(200, json={
+            "RecognitionStatus": "Success",
+            "DisplayText": {"ml-IN": "നമസ്കാരം", "en-IN": "Good morning"}[locale],
+        })
+    assert request.url.host == "generativelanguage.googleapis.com"
+    count = len(json.loads(request.content)["contents"])
+    return httpx.Response(200, json={
+        "candidates": [{"finishReason": "STOP", "content": {"parts": [
+            {"text": json.dumps({"reply_text": f"Fixture context entries: {count}"})}
+        ]}}]
+    })
+
+
+def synthesize_fixture(adapter, text: str, voice: str) -> SynthesisResult:
+    del adapter
+    assert text.startswith("Fixture context entries:")
+    locale = "en-IN" if voice.startswith("en-IN") else "ml-IN"
+    path = Path(__file__).resolve().parents[2] / "provider-fixtures" / f"companion-{locale}.wav"
+    if path.exists():
+        with wave.open(str(path)) as fixture:
+            assert (fixture.getnchannels(), fixture.getsampwidth(), fixture.getframerate()) == (1, 2, RATE)
+            voiced = fixture.readframes(fixture.getnframes())
+    else:
+        voiced = b"".join(struct.pack("<h", int(9500 * sin(2 * pi * 220 * i / RATE)))
+                          for i in range(RATE))
+    pcm = bytes(RATE) + voiced + bytes(RATE)
+    output = BytesIO()
+    with wave.open(output, "wb") as audio:
+        audio.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        audio.writeframes(pcm)
+    return SynthesisResult(
+        voice=voice, audio_base64=b64encode(output.getvalue()).decode(),
+        duration_ms=len(pcm) * 1000 // (RATE * 2),
+        word_timings=[SpeechTiming(offset_ms=500, duration_ms=300)],
+        visemes=[Viseme(offset_ms=500, viseme_id=2)] if locale == "en-IN" else [],
+    )
+
+
+AzureSpeech._synthesize = synthesize_fixture
+app = create_app(Settings(
+    gemini_api_key="fixture-key", gemini_model="gemini-fixture",
+    supabase_url="https://test.supabase.co", supabase_publishable_key="sb_publishable_fixture",
+    azure_speech_key="azure-fixture-key", azure_speech_region="centralindia",
+), transport=httpx.MockTransport(provider))

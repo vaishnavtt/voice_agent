@@ -70,6 +70,15 @@ def send(client, text="Hello", owner=OWNER, locale="en-IN"):
                        headers={"Authorization": token(owner)})
 
 
+def test_input_sources_share_the_same_context(service):
+    client, upstream = service
+    for source, expected_size in (("voice", 1), ("typed", 3), ("handwriting", 5)):
+        response = client.post(PATH, headers={"Authorization": token()},
+                               json={"text": "Hello", "locale": "en-IN", "source": source})
+        assert response.status_code == 200
+        assert len(upstream.calls[-1]["contents"]) == expected_size
+
+
 def test_health(service):
     client, upstream = service
     response = client.get("/health", headers={"X-Request-ID": "attacker-controlled"})
@@ -100,7 +109,7 @@ def test_startup_fails_safely(monkeypatch):
 
 @pytest.mark.parametrize("data", [
     {"text": "   "}, {"text": "a" * 2001}, {"locale": "fr-FR"},
-    {"source": "voice"}, {"owner_id": str(OWNER)},
+    {"source": "unknown"}, {"owner_id": str(OWNER)},
 ])
 def test_invalid_input(service, data):
     client, upstream = service

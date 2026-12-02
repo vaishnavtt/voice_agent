@@ -71,4 +71,5 @@ dependencies {
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
+    testImplementation(libs.junit)
 }
