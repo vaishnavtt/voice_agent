@@ -1,5 +1,7 @@
 # Phase 1 status
 
+This page records the Phase 1 baseline. See [Project completion status](PROJECT_COMPLETION_STATUS.md) for the latest Member 1 and healthcare branch audit.
+
 Verified on 2 December 2026 on Windows. Primary stack remains Gemini, Azure Speech, Supabase, ML Kit and Firebase. No remote writes, alternative providers or paid services were used.
 
 **Verdict: PARTIAL.** The backend and Android foundation are implemented and local transport is verified. The signed-in Gemini round trip and provider account checks require credentials.

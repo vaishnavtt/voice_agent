@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.eldercompanion.app.companion.DraftRejectionReason
@@ -35,7 +36,7 @@ internal class CompanionModel @JvmOverloads constructor(
     private val api: CompanionBackend = Api(),
     private val microphone: Recorder = Microphone(),
     reminderHandoff: ReminderDraftReceiver = ReminderDraftReceiver {},
-    clockMillis: () -> Long = System::currentTimeMillis,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : AndroidViewModel(application) {
     val entrance = EntranceSession()
     private val playback = Playback(application)
@@ -44,6 +45,7 @@ internal class CompanionModel @JvmOverloads constructor(
     private var currentUserId: UUID? = null
     private var conversationId = UUID.randomUUID()
     private var work: Job? = null
+    private var draftExpiry: Job? = null
     private var recordingStop: AtomicBoolean? = null
     private var retry: (() -> Unit)? = null
     private var draftLocale: String? = null
@@ -86,12 +88,13 @@ internal class CompanionModel @JvmOverloads constructor(
     suspend fun <T> withAuthenticatedSession(request: suspend (String) -> T): T =
         withContext(Dispatchers.Main.immediate) {
             val current = token ?: throw ApiFailure(Failure.SESSION)
+            val session = conversationId
             try {
                 val value = request(current)
-                if (token != current) throw ApiFailure(Failure.SESSION)
+                if (conversationId != session || token != current) throw ApiFailure(Failure.SESSION)
                 value
             } catch (error: ApiFailure) {
-                if (error.reason == Failure.SESSION && token == current) clearSession()
+                if (error.reason == Failure.SESSION && conversationId == session && token == current) clearSession()
                 throw error
             }
         }
@@ -103,15 +106,33 @@ internal class CompanionModel @JvmOverloads constructor(
     fun validateReminderDraftForConfirmation(draft: ValidatedReminderDraft): HandoffOutcome {
         val outcome = handoff.validateForConfirmation(draft)
         if (outcome is HandoffOutcome.Rejected && outcome.reason == DraftRejectionReason.EXPIRED) {
-            pendingReminderDraft = handoff.currentDraft
+            if (handoff.expireCurrentDraftIfNeeded()) publishReminderDraft()
         }
         return outcome
     }
 
     fun consumeReminderDraft(draftId: UUID, version: Int): Boolean {
         val consumed = handoff.consumeDraft(draftId, version)
-        pendingReminderDraft = handoff.currentDraft
+        if (consumed) publishReminderDraft()
         return consumed
+    }
+
+    private fun publishReminderDraft() {
+        draftExpiry?.cancel()
+        val active = handoff.currentDraft
+        pendingReminderDraft = active
+        draftExpiry = active?.let { draft ->
+            viewModelScope.launch {
+                var remaining = draft.expiresAtEpochMillis - clockMillis()
+                while (remaining > 0) {
+                    delay(remaining)
+                    remaining = draft.expiresAtEpochMillis - clockMillis()
+                }
+                if (handoff.currentDraft == draft && handoff.expireCurrentDraftIfNeeded()) {
+                    pendingReminderDraft = null
+                }
+            }
+        }
     }
 
     fun signIn(email: String, password: String) = start(ActivityState.SIGNING_IN) {
@@ -122,7 +143,7 @@ internal class CompanionModel @JvmOverloads constructor(
         currentUserId = userId
         conversationId = nextConversationId
         handoff.bindSession(userId, nextConversationId)
-        pendingReminderDraft = null
+        publishReminderDraft()
         lastRejectedDraftReason = null
         signedIn = true
     }
@@ -166,12 +187,12 @@ internal class CompanionModel @JvmOverloads constructor(
             if (currentUserId != expectedUserId || conversationId != targetConversationId) {
                 throw ApiFailure(Failure.SESSION)
             }
-            if (handoff.expireCurrentDraftIfNeeded()) pendingReminderDraft = null
+            if (handoff.expireCurrentDraftIfNeeded()) publishReminderDraft()
             val action = reply.action
             if (action != null) {
                 when (val outcome = handoff.submitProposal(action, expectedUserId, targetConversationId, language)) {
                     is HandoffOutcome.Accepted -> {
-                        pendingReminderDraft = outcome.draft
+                        publishReminderDraft()
                         lastRejectedDraftReason = null
                     }
                     is HandoffOutcome.Rejected -> {
@@ -318,7 +339,7 @@ internal class CompanionModel @JvmOverloads constructor(
         signedIn = false
         conversationId = UUID.randomUUID()
         handoff.clearSession()
-        pendingReminderDraft = null
+        publishReminderDraft()
         lastRejectedDraftReason = null
         history = emptyList()
         lastReply = null

@@ -2,7 +2,7 @@ from datetime import date, datetime
 import re
 from typing import Annotated, Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
@@ -13,9 +13,9 @@ Recurrence = Literal["daily", "once", "weekly"]
 InputText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 ReplyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
 
-_TIME_24H_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_TIME_24H_PATTERN = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _IANA_ZONE_PATTERN = re.compile(r"^(?:UTC|[A-Z][A-Za-z_]{1,30}(?:/[A-Za-z0-9_+.-]{1,40}){1,2})$")
-_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _PLACEHOLDER_MEDICINES = frozenset({
     "medicine",
     "my medicine",
@@ -69,12 +69,10 @@ def _normalize_timezone(value: object) -> object:
 def _validate_timezone(value: str) -> str:
     if not value or len(value) > 64 or ".." in value or not _IANA_ZONE_PATTERN.fullmatch(value):
         raise ValueError("timezone must be a valid IANA time zone")
-    zones = available_timezones()
-    if zones and value != "UTC" and value not in zones:
-        try:
-            ZoneInfo(value)
-        except ZoneInfoNotFoundError as exc:
-            raise ValueError("unknown IANA time zone") from exc
+    try:
+        ZoneInfo(value)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("unknown IANA time zone") from exc
     return value
 
 
@@ -122,10 +120,10 @@ class MessageInput(BaseModel):
 
 
 class ReminderDraftPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
     medicine_name: MedicineName
     local_time: LocalTime24
-    timezone: IanaTimezone = "Asia/Kolkata"
+    timezone: IanaTimezone = Field(default="Asia/Kolkata", validate_default=True)
     recurrence: Recurrence
     scheduled_date: ScheduledDate = None
     instruction: InstructionText = None
@@ -133,7 +131,7 @@ class ReminderDraftPayload(BaseModel):
     @model_validator(mode="after")
     def validate_recurrence_fields(self) -> "ReminderDraftPayload":
         if self.recurrence == "daily" and self.scheduled_date is not None:
-            self.scheduled_date = None
+            object.__setattr__(self, "scheduled_date", None)
         return self
 
 

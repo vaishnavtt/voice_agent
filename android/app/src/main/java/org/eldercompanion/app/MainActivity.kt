@@ -202,8 +202,11 @@ private fun ConversationScreen(
                 }
             }
             val scroll = rememberLazyListState()
-            LaunchedEffect(model.history) {
-                if (model.history.isNotEmpty()) scroll.scrollToItem(model.history.lastIndex)
+            val pendingDraft = model.pendingReminderDraft?.takeUnless { keyboardOpen }
+            LaunchedEffect(model.history, pendingDraft) {
+                if (model.history.isNotEmpty()) {
+                    scroll.scrollToItem(if (pendingDraft == null) model.history.lastIndex else model.history.size)
+                }
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -219,10 +222,7 @@ private fun ConversationScreen(
                         }
                     }
                 }
-            }
-            val pendingDraft = model.pendingReminderDraft
-            if (pendingDraft != null && !keyboardOpen) {
-                ReminderDraftBanner(pendingDraft, label)
+                if (pendingDraft != null) item { ReminderDraftBanner(pendingDraft, label) }
             }
             Status(model, label)
             if (!model.busy) {
@@ -333,6 +333,10 @@ private fun ReminderDraftBanner(draft: ValidatedReminderDraft, label: (Int) -> S
                 ),
                 style = MaterialTheme.typography.bodyLarge,
             )
+            Text(draft.reminder.timezone, style = MaterialTheme.typography.bodyMedium)
+            draft.reminder.scheduledDate?.let { date ->
+                Text(date, style = MaterialTheme.typography.bodyMedium)
+            }
             draft.reminder.instruction?.let { note ->
                 Text(note, style = MaterialTheme.typography.bodyMedium)
             }

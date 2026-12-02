@@ -164,6 +164,7 @@ internal object ReminderProposalValidator {
         val recurrence = ReminderRecurrence.fromWire(recurrenceRaw) ?: return null
 
         val scheduledDateTrimmed = scheduledDateRaw?.trim()?.takeIf { it.isNotEmpty() }
+        if (recurrence != ReminderRecurrence.DAILY && scheduledDateTrimmed == null) return null
         val scheduledDate = if (scheduledDateTrimmed == null) {
             null
         } else {
@@ -331,10 +332,7 @@ internal class ReminderHandoffCoordinator(
         if (draft.expiresAtEpochMillis <= clockMillis()) {
             return HandoffOutcome.Rejected(DraftRejectionReason.EXPIRED)
         }
-        val highest = highestSeenVersions[DraftKey(draft.ownerUserId, draft.conversationId, draft.draftId)]
-        if (highest == null || draft.version != highest ||
-            (currentDraft?.draftId == draft.draftId && currentDraft?.version != draft.version)
-        ) {
+        if (draft != currentDraft) {
             return HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION)
         }
         return HandoffOutcome.Accepted(draft)

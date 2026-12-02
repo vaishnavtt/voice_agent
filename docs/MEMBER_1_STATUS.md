@@ -1,6 +1,6 @@
 # Member 1 status
 
-**PARTIAL.** The full-body companion, Android voice/speech pipeline, structured Gemini reminder proposals, Android typed action decoding, and healthcare reminder draft handoff boundary are implemented and verified against controlled fixtures. Live provider verification and physical-phone acceptance remain blocked by missing credentials, and Member 2's healthcare confirmation endpoint, Room persistence, and AlarmManager scheduling are pending joint integration.
+**PARTIAL.** The full-body companion, Android voice pipeline and bilingual reminder proposal handoff are implemented. Live provider and physical-phone acceptance are blocked. GitHub's published healthcare branch is at the Phase 1 baseline, so confirmation, persistence and scheduling have no published implementation to integrate.
 
 ## Implemented features
 
@@ -12,13 +12,13 @@
 - **Structured Gemini reminder proposals (`backend/app/schemas.py`, `providers.py`, `conversation.py`, `main.py`):**
   - `GeminiProvider` enables `allowed_actions=("create_reminder",)` with an updated `responseSchema` supporting nullable `proposed_action`.
   - Distinguishes ordinary conversation (`proposed_action: null`) from medicine reminder creation/revision in both `en-IN` and `ml-IN`.
-  - Enforces strict typed Pydantic decoding (`extra="forbid"`, `ActionType = Literal["create_reminder"]`, `Recurrence = Literal["daily", "once", "weekly"]`, 24-hour `HH:MM` `local_time`, IANA `timezone` defaulting to `Asia/Kolkata`, optional `scheduled_date` `YYYY-MM-DD`, optional `instruction`, rejection of generic placeholder medicine names such as `"medicine"` or `"മരുന്ന്"`).
-  - Prompts Gemini to clarify missing medicine names, ambiguous AM/PM times, or unconfirmed recurrence rather than guessing or inventing doses/instructions.
+  - Validates proposal fields with Pydantic and IANA timezone data. The backend checks that the medicine, exact time, relevant date and any instruction are grounded in user turns. It returns a localized clarification when grounding fails. One-off and weekly proposals need a first occurrence date in `YYYY-MM-DD`.
+  - The proposal reply explicitly says scheduling is pending. The read-only banner displays time zone and relevant date inside the scrollable transcript.
   - Rejects malformed JSON, invalid fields, and unsupported action types with HTTP `502 PROVIDER_ERROR` without mutating conversation history.
-  - `ActionDraftStore` issues server-generated `draft_id` UUIDs, tracks monotonic `version` (reusing `draft_id` and incrementing `version` when revising an unconfirmed draft in the same conversation), enforces 15-minute expiry (`expires_at`), isolates drafts per `(owner_id, conversation_id)`, and exposes `verify_confirmable` / `mark_confirmed` (`403 FORBIDDEN`, `409 STALE_DRAFT`) for Member 2's future confirmation route.
+  - `ActionDraftStore` issues UUIDs, keeps immutable stored snapshots and enforces ownership and 15-minute expiry. Identical replies retain the same version and expiry. Revisions increment the version and refresh expiry.
 - **Android action decoding & healthcare handoff (`Api.kt`, `CompanionModel.kt`, `MainActivity.kt`, `companion/ReminderHandoff.kt`):**
   - `Api.send` returns `ConversationReply(replyText, action)` and strictly validates every field of `action` (`type == "create_reminder"`, `draft_id` UUID, exact int `version >= 1`, `requires_confirmation == true`, ISO-8601 `expires_at`, and `reminder` payload), throwing `ApiFailure(Failure.SERVICE)` on malformed or unsupported payloads.
-  - `ReminderHandoffCoordinator` extracts the authenticated user UUID (`sub`) from the session JWT, binds drafts to `(ownerUserId, conversationId)`, prevents duplicate handoffs of the same `(draftId, version)`, rejects stale/older versions and expired drafts, and preserves mandatory explicit confirmation (`requiresConfirmation == true`).
+  - Android uses the session JWT subject for local binding. FastAPI verifies identity independently. The coordinator rejects duplicate handoffs and requires the exact active, unexpired proposal for confirmation. The model clears expired drafts while idle and ignores old account-session results.
   - `ConversationScreen` displays a read-only `ReminderDraftBanner` when `pendingReminderDraft != null` (clearly labeled as unscheduled until confirmed in Member 2's Reminders module).
 
 ## Actual action response schema
@@ -40,7 +40,7 @@
     - `local_time`: 24-hour `"HH:MM"` (`^([01]\d|2[0-3]):[0-5]\d$`)
     - `timezone`: validated IANA time zone (default `"Asia/Kolkata"`)
     - `recurrence`: `"daily"` | `"once"` | `"weekly"`
-    - `scheduled_date`: `"YYYY-MM-DD"` or `null` (cleared to `null` for `"daily"`)
+    - `scheduled_date`: required first occurrence date in `"YYYY-MM-DD"` for `"once"` and `"weekly"`. Daily proposals use `null`.
     - `instruction`: `1..200` chars or `null` (only user-provided instruction, never inferred)
 
 ### Example valid reminder proposal
@@ -49,7 +49,7 @@
 {
   "request_id": "2c8c9c70-0d1c-4a6b-9f5c-8a53a5458d4b",
   "conversation_id": "8e3b7a1e-4b3b-4d4a-8c3e-6c0b2b53c2f1",
-  "reply_text": "I prepared a daily reminder for Demo Medicine A at 8:00 PM. Please review and confirm it.",
+  "reply_text": "Your reminder draft is ready to review. It hasn’t been scheduled.",
   "locale": "en-IN",
   "action": {
     "type": "create_reminder",
@@ -97,9 +97,9 @@ Defined in `android/app/src/main/java/org/eldercompanion/app/companion/ReminderH
 
 ## Integration instruction for Member 2
 
-1. **Android UI & confirmation wiring:** Observe `model.pendingReminderDraft` or register `model.setReminderDraftReceiver { draft -> ... }` in `MainActivity` / your healthcare coordinator to open your explicit reminder confirmation screen with `draft.reminder` details, `draft.draftId`, and `draft.version`. Before calling your confirmation API, invoke `model.validateReminderDraftForConfirmation(draft)` and ensure it returns `HandoffOutcome.Accepted`. Submit `{ "version": draft.version }` inside `model.withAuthenticatedSession { bearer -> ... }` to `POST /v1/action-drafts/{draft.draftId}/confirm`, persist to Room and schedule with `AlarmManager` only after server confirmation succeeds, then call `model.consumeReminderDraft(draft.draftId, draft.version)`.
+1. **Android UI and confirmation wiring.** Observe `model.pendingReminderDraft` or use the receiver to open the review screen. Revalidate the exact draft immediately before sending its version through `withAuthenticatedSession`. Persist the confirmed reminder in Room and register the alarm. Return the actual outcome to the UI, then consume the draft on success. Use a stable local record and alarm ID for retries.
 2. **Handwriting wiring:** After ML Kit recognizes a candidate, call `model.prepareConfirmedInput(text, InputSource.HANDWRITING, model.locale)` to place the editable text into the shared conversation composer; the user explicitly taps Send.
-3. **Backend confirmation route (`backend/app/care/`):** Read `app.state.action_drafts` (`ActionDraftStore`) and call `verify_confirmable(user_id, draft_id, version)` / `mark_confirmed(user_id, draft_id, version)` (or swap `ActionDraftStore` for Supabase/PostgreSQL-backed draft storage preserving the same ownership, version, expiry, and `409 STALE_DRAFT` semantics).
+3. **Backend confirmation route.** Follow the atomic ownership, version, expiry and retry requirements in [API_CONTRACT.md](API_CONTRACT.md) before wiring `ActionDraftStore` to persistence. A scheduling result producer and jointly agreed response model are still needed.
 
 ## Remaining Member 2 dependencies
 
@@ -119,15 +119,16 @@ Use case: stylized-concept. Original full-body rig-ready character for a friendl
 
 ## Verification and actual test results
 
-All automated tests below ran using **controlled mocks/fixtures** (not live Gemini, Azure Speech, or Supabase services):
+The backend and emulator probes used controlled provider fixtures. The local HTTP exchange, APK installation and emulator rendering/playback were real.
 
-- **Backend pytest suite (`backend/`):** `..\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` -> **67 passed** (52 existing API/socket/speech tests + 15 new reminder proposal, validation, multimodal context, versioning, ownership, and expiry tests in `backend/tests/test_reminder_proposals.py`). `python -m compileall -q app scripts tests` and `python -m pip check` passed with no broken requirements.
-- **Android build, JVM unit tests & lint (`android/`):** `gradlew.bat --offline --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug` (run using local Gradle 8.11.1 + Microsoft OpenJDK 17.0.21.1 + SDK 35) -> **BUILD SUCCESSFUL**; **10 JVM unit tests passed** (3 `EntranceMotionTest`, 4 `ReminderHandoffTest`, 3 `WaveAudioTest`; 0 skipped/failed/errors); Android lint reported `No issues found.`. Debug APK at `android/app/build/outputs/apk/debug/app-debug.apk` (SHA-256 `697C39F376DFD51E91900896DCC9660876A47FC5E2F588467FFC2D2C78D1EDA3`).
+- **Backend** — `..\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` from `backend/` passed **75 tests**. `pip check` passed.
+- **Android** — `gradlew.bat --offline --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed. **10 JVM tests passed** with 0 failures or skips. Lint reported no issues. Both APKs passed `apksigner verify --verbose` using APK Signature Scheme v2. Debug app SHA-256 is `6529c15e1b7101941fb3b08a2eb1f6bd960add532c0cdac66e9cc40ce3abefa0`.
 - **Android 14 / API 34 emulator instrumentation (`elder-phase1-api34`, `companion_runtime_fixture.py` over `adb reverse tcp:8000 tcp:8000`):**
   - Default `TransportSmoke`: **PASS** (`Android reached FastAPI and invalid access was rejected.`).
   - `-e mode companion`: **PASS** (`HTTP speech/auth; cross-mode context; reminder proposal handoff (en/ml); playback/viseme and amplitude; silence/pause/cancel; offline/retry; AudioRecord opened and released.`) — verified invalid JSON action rejection, English and Malayalam voice -> handwriting -> reminder proposal handoff, `v2` revision + stale `v1` rejection, speech playback, mouth animation, pause/cancel, offline retry, and `AudioRecord`.
   - `-e mode arrival`: **PASS** (`Captured entrance, greeting, activity states and AudioTrack-driven speaking frames. Idle and reduced motion passed.`).
-  - `MainActivity` cold launch + `uiautomator dump`: launched cleanly in 3146 ms with Home screen rendered.
+  - Both APKs installed on a fresh emulator userdata image. The previous instance had an app signed with a different debug key and was preserved. `MainActivity` cold-launch activity start reported 2510 ms.
+  - UI Automator reached Malayalam sign-in by scrolling at 150% font scale. See [Project completion status](PROJECT_COMPLETION_STATUS.md) for the branch audit and evidence by acceptance scenario.
 
 ## Live provider status
 
@@ -146,7 +147,7 @@ All automated tests below ran using **controlled mocks/fixtures** (not live Gemi
 - `ActionDraftStore` and `ConversationService` history are memory-only (`max_drafts=1024`, 15-minute draft TTL, single backend worker); server restarts clear pending drafts and conversation turns until Member 2 adds database persistence.
 - `ReminderDraftBanner` is a read-only preview of the pending proposal; confirmation, editing on screen, Room storage, and `AlarmManager` scheduling are not implemented here because Member 2 owns them.
 - `companion` instrumentation exercises 10 speech fixture requests (matching the 10 req/min per-user speech rate limit), so running `-e mode arrival` immediately afterward within 60 seconds hits HTTP `429 RATE_LIMITED` unless the fixture server is restarted or 60 seconds elapse.
-- On Windows without `tzdata` installed in `.venv`, Python `zoneinfo.available_timezones()` is empty, so IANA time zones are validated via strict IANA syntax checks on Windows and full `zoneinfo` membership when `tzdata`/OS zoneinfo is present.
+- The time guard accepts explicit numeric AM/PM or 24-hour times plus common Malayalam numeric time phrases. It asks the user to restate unsupported or ambiguous expressions. The healthcare scheduler still owns checking future alarm times and local clock transitions.
 - Existing `companion` character arrival, visual captures, and `ml-IN` eSpeak fixture notes from checkpoint `be5aa46` remain applicable; live provider behavior and physical-phone ergonomics remain unverified.
 
 ## Reproduce instrumentation

@@ -88,7 +88,10 @@ def provider(request: httpx.Request) -> httpx.Response:
 
 def synthesize_fixture(adapter, text: str, voice: str) -> SynthesisResult:
     del adapter
-    assert text.startswith("Fixture context entries:") or text.startswith("Fixture reminder")
+    assert text.startswith(("Fixture context entries:", "Fixture reminder")) or text in {
+        "Your reminder draft is ready to review. It hasn’t been scheduled.",
+        "ഓർമ്മപ്പെടുത്തലിന്റെ കരട് തയ്യാറാണ്. വിവരങ്ങൾ പരിശോധിക്കുക. ഇത് ഇതുവരെ ഷെഡ്യൂൾ ചെയ്തിട്ടില്ല.",
+    }
     locale = "en-IN" if voice.startswith("en-IN") else "ml-IN"
     path = Path(__file__).resolve().parents[2] / "provider-fixtures" / f"companion-{locale}.wav"
     if path.exists():

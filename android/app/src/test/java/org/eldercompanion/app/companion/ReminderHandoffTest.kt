@@ -123,6 +123,8 @@ class ReminderHandoffTest {
         checkInvalid(timezoneRaw = "Mars/Time")
         checkInvalid(recurrenceRaw = "hourly")
         checkInvalid(recurrenceRaw = "once", scheduledDateRaw = "2026-02-30")
+        checkInvalid(recurrenceRaw = "once")
+        checkInvalid(recurrenceRaw = "weekly")
         checkInvalid(instructionRaw = "x".repeat(201))
     }
 
@@ -200,11 +202,21 @@ class ReminderHandoffTest {
             HandoffOutcome.Accepted(v2Draft),
             coordinator.validateForConfirmation(v2Draft),
         )
+        assertEquals(
+            HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION),
+            coordinator.validateForConfirmation(v2Draft.copy(
+                reminder = v2Draft.reminder.copy(localTime = "22:00"),
+            )),
+        )
 
         // Out-of-order older version cannot overwrite newer version.
         val anotherDraftId = UUID.fromString("aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb")
         val newerFirst = proposal(version = 3).copy(draftId = anotherDraftId)
         assertTrue(coordinator.submitProposal(newerFirst, userId, conversationId, "ml-IN") is HandoffOutcome.Accepted)
+        assertEquals(
+            HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION),
+            coordinator.validateForConfirmation(v2Draft),
+        )
         val staleLower = proposal(version = 2).copy(draftId = anotherDraftId)
         assertEquals(
             HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION),
@@ -227,6 +239,10 @@ class ReminderHandoffTest {
             as HandoffOutcome.Accepted).draft
         assertTrue(coordinator.consumeDraft(fresh.draftId, fresh.version))
         assertFalse(coordinator.consumeDraft(fresh.draftId, fresh.version))
+        assertEquals(
+            HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION),
+            coordinator.validateForConfirmation(fresh),
+        )
         assertEquals(
             HandoffOutcome.Rejected(DraftRejectionReason.DUPLICATE_HANDOFF),
             coordinator.submitProposal(proposal(version = 1), userId, conversationId, "en-IN"),

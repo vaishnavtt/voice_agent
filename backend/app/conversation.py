@@ -1,14 +1,85 @@
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+import re
 from time import monotonic
 from typing import Literal
+from unicodedata import normalize
 from uuid import UUID, uuid4
 
 from .errors import ApiError, unavailable
 from .providers import SUPPORTED_ACTIONS, ConversationProvider, Turn
 from .schemas import ActionType, MessageInput, ReminderDraftPayload, ReminderProposalAction
+
+
+_SPOKEN_TIME = re.compile(
+    r"(?<![\d:])(?:(?P<prefix>\bat\s+|രാവിലെ\s+|വൈകിട്ട്\s+|രാത്രി\s+)"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<period>am\b|pm\b)?"
+    r"|(?P<clock>\d{1,2}:\d{2})\s*(?P<clock_period>am\b|pm\b)?"
+    r"|(?P<hour_only>\d{1,2})\s*(?P<hour_period>am\b|pm\b|മണിക്ക്))(?![\d:])"
+)
+
+
+def _user_text(text: str) -> str:
+    return " ".join(normalize("NFKC", text).casefold().split())
+
+
+def _mentioned_time(match: re.Match[str]) -> str | None:
+    clock = match["clock"]
+    hour, minute = clock.split(":") if clock else (match["hour"] or match["hour_only"], match["minute"])
+    period = match["period"] or match["clock_period"] or match["hour_period"]
+    prefix = (match["prefix"] or "").strip()
+    if prefix == "രാവിലെ":
+        period = "am"
+    elif prefix in {"വൈകിട്ട്", "രാത്രി"}:
+        period = "pm"
+    hours, minutes = int(hour), int(minute or 0)
+    if period in {"am", "pm"} and 1 <= hours <= 12 and 0 <= minutes < 60:
+        return f"{hours % 12 + (12 if period == 'pm' else 0):02d}:{minutes:02d}"
+    if period is None and len(hour) == 2 and minute is not None and 0 <= hours < 24 and 0 <= minutes < 60:
+        return f"{hours:02d}:{minutes:02d}"
+    return None
+
+
+def _proposal_reply(
+    payload: ReminderDraftPayload, context: list[Turn], locale: str,
+) -> tuple[bool, str]:
+    user_turns = [_user_text(turn.text) for turn in context if turn.role == "user"]
+    malayalam = locale == "ml-IN"
+    medicine = re.compile(rf"(?<!\w){re.escape(_user_text(payload.medicine_name))}(?!\w)")
+    if not any(medicine.search(text) for text in user_turns):
+        return False, "മരുന്നിന്റെ പേര് വ്യക്തമാക്കാമോ?" if malayalam else "What is the exact name of the medicine?"
+    for turn in reversed(user_turns):
+        times = {_mentioned_time(match) for match in _SPOKEN_TIME.finditer(turn)}
+        if times:
+            break
+    else:
+        times = set()
+    if times != {payload.local_time}:
+        return False, (
+            "ഓർമ്മപ്പെടുത്തേണ്ട സമയം വ്യക്തമാക്കാമോ? ഉദാഹരണം: രാവിലെ 8 മണി അല്ലെങ്കിൽ 20:00."
+            if malayalam else "What time should I use? For example, 8 AM or 20:00."
+        )
+    if payload.recurrence != "daily" and (
+        payload.scheduled_date is None or not any(
+            re.search(rf"(?<![0-9]){re.escape(payload.scheduled_date)}(?![0-9])", text)
+            for text in user_turns
+        )
+    ):
+        return False, (
+            "ആദ്യ ഓർമ്മപ്പെടുത്തലിന്റെ തീയതി YYYY-MM-DD രൂപത്തിൽ നൽകാമോ?"
+            if malayalam else "What date should the first reminder occur? Use YYYY-MM-DD."
+        )
+    if payload.instruction and not any(_user_text(payload.instruction) in text for text in user_turns):
+        return False, (
+            "ഓർമ്മപ്പെടുത്തലിൽ ചേർക്കേണ്ട നിർദേശം വ്യക്തമാക്കാമോ?"
+            if malayalam else "What instruction would you like on the reminder?"
+        )
+    return True, (
+        "ഓർമ്മപ്പെടുത്തലിന്റെ കരട് തയ്യാറാണ്. വിവരങ്ങൾ പരിശോധിക്കുക. ഇത് ഇതുവരെ ഷെഡ്യൂൾ ചെയ്തിട്ടില്ല."
+        if malayalam else "Your reminder draft is ready to review. It hasn’t been scheduled."
+    )
 
 
 @dataclass
@@ -18,7 +89,7 @@ class Conversation:
     busy: bool = False
 
 
-@dataclass
+@dataclass(frozen=True)
 class StoredActionDraft:
     draft_id: UUID
     owner_id: UUID
@@ -87,12 +158,12 @@ class ActionDraftStore:
                 and existing.conversation_id == conversation_id
                 and existing.action_type == "create_reminder"
                 and existing.status == "pending" and existing.expires_at > now):
-            if existing.payload != payload:
-                existing.payload = payload
-                existing.version += 1
-            existing.updated_at = now
-            existing.expires_at = now + self.ttl
-            return existing
+            if existing.payload == payload:
+                return existing
+            revised = replace(existing, payload=payload, version=existing.version + 1,
+                              updated_at=now, expires_at=now + self.ttl)
+            self.drafts[revised.draft_id] = revised
+            return revised
 
         if len(self.drafts) >= self.MAX_DRAFTS:
             for draft_id, draft in list(self.drafts.items()):
@@ -142,8 +213,8 @@ class ActionDraftStore:
 
     def mark_confirmed(self, owner_id: UUID, draft_id: UUID, version: int) -> StoredActionDraft:
         draft = self.verify_confirmable(owner_id, draft_id, version)
-        draft.status = "confirmed"
-        draft.updated_at = self._clock()
+        draft = replace(draft, status="confirmed", updated_at=self._clock())
+        self.drafts[draft.draft_id] = draft
         conv_key = (draft.owner_id, draft.conversation_id)
         if self.active_by_conversation.get(conv_key) == draft.draft_id:
             del self.active_by_conversation[conv_key]
@@ -201,9 +272,9 @@ class ConversationService:
         self.inflight += 1
         incoming = Turn("user", message.text)
         try:
-            result = await self.provider.reply(
-                [*conversation.messages, incoming], message.locale, self.allowed_actions,
-            )
+            context = [*conversation.messages, incoming]
+            result = await self.provider.reply(context, message.locale, self.allowed_actions)
+            reply_text = result.reply_text
             action: ReminderProposalAction | None = None
             if result.proposed_action is not None:
                 if result.proposed_action.type not in self.allowed_actions:
@@ -211,10 +282,12 @@ class ConversationService:
                 payload = ReminderDraftPayload.model_validate(
                     result.proposed_action.model_dump(exclude={"type"}),
                 )
-                draft = self.drafts.propose_reminder(user, conversation_id, payload)
-                action = draft.to_action()
-            conversation.messages.extend((incoming, Turn("model", result.reply_text)))
-            return ConversationTurnOutcome(reply_text=result.reply_text, action=action)
+                can_propose, reply_text = _proposal_reply(payload, context, message.locale)
+                if can_propose:
+                    draft = self.drafts.propose_reminder(user, conversation_id, payload)
+                    action = draft.to_action()
+            conversation.messages.extend((incoming, Turn("model", reply_text)))
+            return ConversationTurnOutcome(reply_text=reply_text, action=action)
         finally:
             self.inflight -= 1
             if conversation.messages:

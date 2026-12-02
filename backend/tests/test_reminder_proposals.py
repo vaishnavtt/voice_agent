@@ -364,9 +364,12 @@ def test_draft_expiry_and_new_draft_after_confirmation():
 
     draft1 = store.propose_reminder(OWNER, cid, payload)
     assert draft1.version == 1
-    assert store.propose_reminder(OWNER, cid, payload).version == 1
+    now[0] += timedelta(minutes=4)
+    repeated = store.propose_reminder(OWNER, cid, payload)
+    assert repeated.version == 1
+    assert repeated.expires_at == draft1.expires_at
 
-    now[0] += timedelta(minutes=6)
+    now[0] += timedelta(minutes=1)
     with pytest.raises(ApiError) as expired:
         store.verify_confirmable(OWNER, draft1.draft_id, 1)
     assert expired.value.code == "STALE_DRAFT"
@@ -375,3 +378,47 @@ def test_draft_expiry_and_new_draft_after_confirmation():
     draft2 = store.propose_reminder(OWNER, cid, payload)
     assert draft2.draft_id != draft1.draft_id
     assert draft2.version == 1
+
+
+@pytest.mark.parametrize(("text", "overrides", "question"), [
+    ("Remind me to take my medicine at 8 PM daily", {}, "exact name"),
+    ("Remind me to take Demo Medicine A at 8 daily", {}, "What time"),
+    ("Remind me to take Demo Medicine A at 8 AM daily", {}, "What time"),
+    ("Remind me to take Demo Medicine A at 8 PM weekly", {"recurrence": "weekly"}, "What date"),
+    ("Remind me to take Demo Medicine A at 8 PM daily", {"instruction": "Take two pills"}, "What instruction"),
+    ("Once at 8 PM for Demo Medicine A on 2099-12-04", {
+        "recurrence": "once", "scheduled_date": "2099-12-05",
+    }, "What date"),
+])
+def test_ungrounded_provider_proposals_ask_clarification(reminder_service, text, overrides, question):
+    client, upstream = reminder_service
+    upstream.results.append(gemini_reply("Your reminder has been scheduled!", {
+        "type": "create_reminder", "medicine_name": "Demo Medicine A",
+        "local_time": "20:00", "recurrence": "daily", **overrides,
+    }))
+    response = send_turn(client, uuid4(), text=text)
+    assert response.status_code == 200
+    assert response.json()["action"] is None
+    assert question in response.json()["reply_text"]
+    assert not client.app.state.action_drafts.drafts
+
+
+def test_valid_weekly_action_is_a_draft_even_if_model_claims_scheduling(reminder_service):
+    client, upstream = reminder_service
+    upstream.results.append(gemini_reply("Already scheduled!", {
+        "type": "create_reminder", "medicine_name": "Demo Medicine A", "local_time": "20:00",
+        "recurrence": "weekly", "scheduled_date": "2099-12-04",
+    }))
+    body = send_turn(client, uuid4(), text="Demo Medicine A weekly at 20:00 from 2099-12-04").json()
+    assert body["action"]["reminder"]["scheduled_date"] == "2099-12-04"
+    assert "hasn’t been scheduled" in body["reply_text"]
+
+
+def test_unknown_iana_zone_rejected_and_default_zone_available(reminder_service):
+    client, upstream = reminder_service
+    upstream.results.append(gemini_reply("Confirm", {
+        "type": "create_reminder", "medicine_name": "Demo Medicine A", "local_time": "20:00",
+        "recurrence": "daily", "timezone": "Asia/InventedCity",
+    }))
+    assert send_turn(client, uuid4(), text="Demo Medicine A daily at 20:00").status_code == 502
+    assert ReminderDraftPayload(medicine_name="Demo Medicine A", local_time="20:00", recurrence="daily").timezone == "Asia/Kolkata"
