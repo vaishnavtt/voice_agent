@@ -49,7 +49,7 @@
     <string name="retry">Try again</string>
     <string name="transcript">Recognized text — edit before sending</string>
     <string name="handwriting_preview">Handwriting text — edit before sending</string>
-    <string name="speech_disclosure">Recordings and text spoken aloud are sent to Azure Speech.</string>
+    <string name="speech_disclosure">Voice recordings are transcribed by the configured speech server, and spoken replies use Android on-device speech or the configured backend speech service.</string>
     <string name="error_mic_permission">Allow microphone access in app settings to use Talk. You can still type.</string>
     <string name="error_recording">Could not start or finish recording. Try again.</string>
     <string name="error_no_speech">No speech was detected. Try recording again.</string>

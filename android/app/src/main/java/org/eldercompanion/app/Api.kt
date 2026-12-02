@@ -39,6 +39,7 @@ internal class ApiFailure(val reason: Failure) : Exception()
 
 internal interface CompanionBackend {
     suspend fun signIn(email: String, password: String): String
+    suspend fun signOut(token: String) = Unit
     suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): ConversationReply
     suspend fun transcribe(token: String, wav: ByteArray, locale: String): String
     suspend fun synthesize(token: String, text: String, locale: String): SpeechAudio
@@ -70,6 +71,16 @@ internal class Api : CompanionBackend {
             }
         }
         return response.optString("access_token").ifBlank { throw ApiFailure(Failure.SERVICE) }
+    }
+
+    override suspend fun signOut(token: String) {
+        if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) return
+        val url = BuildConfig.SUPABASE_URL.trimEnd('/')
+        val request = Request.Builder().url("$url/auth/v1/logout?scope=local")
+            .header("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            .header("Authorization", "Bearer $token")
+            .post(ByteArray(0).toRequestBody(null)).build()
+        runCatching { execute(request) { _, _ -> Failure.SESSION } }
     }
 
     override suspend fun send(token: String, id: UUID, text: String, locale: String,
@@ -228,7 +239,8 @@ internal class Api : CompanionBackend {
                                 throw ApiFailure(onError(it.code, code))
                             }
                             if (source.request(limit + 1)) throw ApiFailure(Failure.SERVICE)
-                            continuation.resume(JSONObject(source.readUtf8()))
+                            val raw = source.readUtf8()
+                            continuation.resume(if (it.code == 204 && raw.isBlank()) JSONObject() else JSONObject(raw))
                         }
                     } catch (e: ApiFailure) {
                         continuation.resumeWithException(e)

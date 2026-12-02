@@ -6,7 +6,7 @@
 
 - Build from `feature/ai-companion` using JDK 17 and Android SDK 35. Follow [SETUP.md](SETUP.md) for the Gradle wrapper and public project settings. For this workspace run `. ./.tooling/configure-android-supabase.ps1` before Gradle. Other clones can set the documented `ORG_GRADLE_PROJECT_*` variables.
 - Artifact: `android/app/build/outputs/apk/debug/app-debug.apk`.
-- SHA-256 for the reviewed build: `269da72b7dba7d1c1c6b5abf79127f1623232d470c63fa67c19690ad010b080d`.
+- SHA-256 for the finalized `feature/ai-companion` build: `41492b0b31639bcce57d77e8318d887f4a27a5bdc79f46e646947e291c737c60` (signer SHA-256: `eabefade65815d7ebbd4c189fa44ec6efb70ebb60c37046deb2bb3c52e21e639`). Note: Member 2 will rebuild a combined APK after merging `feature/ai-companion` + `feature/healthcare` (`4fa5eca`).
 - Confirm the digest with `Get-FileHash -Algorithm SHA256 <apk>` and check the signature with `apksigner verify --verbose <apk>`. A different local build or signing key will produce a different digest. Android requires a matching signing key to update an existing install. Ask before clearing an existing test installation because removal deletes its data.
 - Use a dedicated confirmed Supabase email/password account in the same project as FastAPI. Type the credentials on the device. Keep project configuration, passwords and all tokens out of recordings and logs. Only the public Supabase URL, publishable key and backend origin belong in the mobile build.
 
@@ -38,7 +38,7 @@ Use the APK built with the default debug backend origin `http://localhost:8000`.
 
 ## Physical-device checklist
 
-Open phone Settings → Text-to-speech output. Select the Google speech engine if installed, install **Malayalam (India)** and **English (India)** offline voice data, and preview the voices before selecting a suitable male voice. Availability and voice quality vary by device. If an offline locale is missing, set `SPEECH_TTS_PROVIDER=mms` on the backend set up for non-commercial testing. Record which path was available.
+Open phone Settings → Text-to-speech output. Select the Google speech engine if installed, install **Malayalam (India)** and **English (India)** offline voice data, and preview the voices before selecting a suitable voice (note: Android's `Voice` API does not expose a standardized gender field, so inspect actual installed offline voices on hardware; `AndroidSpeech` honors the system default offline exact-locale voice first). If an offline locale is missing, set `SPEECH_TTS_PROVIDER=mms` on the backend (`SPEECH_PREWARM=true` optional to preload models before the first turn). Meta MMS fallback provides single-speaker voices (`CC BY-NC 4.0`). Record which TTS path was used.
 
 Mark each row PASS or FAIL, or record BLOCKED with the reason. Record English and Malayalam separately.
 

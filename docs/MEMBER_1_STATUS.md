@@ -1,6 +1,6 @@
 # Member 1 status
 
-**PARTIAL.** The Azure-free speech stack is implemented and the signed APK is ready for device acceptance. Real human recordings, live Gemini and offline MMS have been exercised. Malayalam transcription still needs quality review, and native voice availability, Android account acceptance and phone microphone-to-playback tests remain pending. The currently published healthcare branch has no Phase 2 delta to integrate.
+**PARTIAL.** Member 1 finalization on `feature/ai-companion` is complete with GPU-accelerated Faster-Whisper (`adalat-ai/whisper-medium-ml-rmft` default for Malayalam, `small` for English), automatic CPU fallback, conditioned Meta MMS fallback, Android sign-out session revocation, and verified cross-branch backend draft compatibility against Member 2's `feature/healthcare` (`4fa5eca`). Remaining acceptance gates are combined-branch integration and physical-phone testing with Member 2 (live Android Supabase sign-in/account isolation, hardware microphone-to-playback verification in English and Malayalam, and native device TTS voice availability).
 
 ## Implemented features
 
@@ -121,18 +121,55 @@ Use case: stylized-concept. Original full-body rig-ready character for a friendl
 
 ## Verification and actual test results
 
-The backend and emulator probes used controlled provider fixtures. The local HTTP exchange, APK installation and emulator rendering/playback were real.
+The backend and emulator probes used controlled provider fixtures unless explicitly marked live. The local HTTP exchange, APK installation and emulator rendering/playback were real.
 
-- **Backend** — `..\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` from `backend/` passed **81 tests**. `compileall` and `pip check` passed.
-- **Android** — `gradlew.bat --offline --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed. **12 JVM tests passed** including native PCM normalization. Lint reported no issues. Both APKs passed v2 signature verification and installed. Debug app SHA-256 is `269da72b7dba7d1c1c6b5abf79127f1623232d470c63fa67c19690ad010b080d`.
-- **Android 14 / API 34 emulator instrumentation (`elder-phase1-api34`, `companion_runtime_fixture.py` over `adb reverse tcp:8000 tcp:8000`):**
+- **Backend** — `..\.venv\Scripts\python.exe -m pytest -v` from `backend/` passed **86 tests** (including CUDA-to-CPU fallback, model path selection, quiet PCM normalization, and MMS pre-TTS number/time/chillu normalization in `tests/test_local_speech.py`).
+- **Member 1 ↔ Member 2 contract check** — Verified in isolation (`feature/ai-companion` `ActionDraftStore` wired into `origin/feature/healthcare` `4fa5eca` `ConversationDraftStoreAdapter` and `CreateReminderProposal` / `validate_proposal_against_authoritative`): owner scoping (`403 FORBIDDEN`), draft payload/version/expiry alignment, `mark_confirmed`, and replay rejection (`409 STALE_DRAFT`) all passed.
+- **Android** — `gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` passed (`EntranceMotionTest`: 3, `ReminderHandoffTest`: 5, `WaveAudioTest`: 4 — **12 JVM tests passed**). Lint reported no errors. `apksigner verify` passed (`Signer #1 SHA-256: eabefade65815d7ebbd4c189fa44ec6efb70ebb60c37046deb2bb3c52e21e639`). Debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`) SHA-256 is `41492b0b31639bcce57d77e8318d887f4a27a5bdc79f46e646947e291c737c60`.
+- **Android 14 / API 34 emulator instrumentation (`elder-phase1-api34`, `companion_runtime_fixture:app` over `adb reverse tcp:8000 tcp:8000`):**
   - Default `TransportSmoke`: **PASS** (`Android reached FastAPI and invalid access was rejected.`).
-  - `-e mode companion`: **PASS**. Over fixture HTTP, verified bilingual cross-mode handoff, stale and duplicate result rejection, success/failure/cancelled callbacks, speech and mouth timing, and offline retry. The model cleared auth, draft, history and replay state on logout. A fixture sign-in started a fresh conversation ID with no prior context.
-  - `-e mode arrival`: **PASS** (`Captured entrance, greeting, activity states and AudioTrack-driven speaking frames. Idle and reduced motion passed.`).
-  - Both APKs installed on a fresh emulator userdata image. The previous instance had an app signed with a different debug key and was preserved. `MainActivity` cold-launch activity start reported 2510 ms.
-  - UI Automator reached Malayalam sign-in by scrolling at 150% font scale. See [Project completion status](PROJECT_COMPLETION_STATUS.md) for the branch audit and evidence by acceptance scenario.
+  - `-e mode companion`: **PASS** (`HTTP speech/auth; cross-mode context; reminder handoff and result fixtures (en/ml); session clearing and fresh conversation; playback/viseme and amplitude; silence/pause/cancel; offline/retry; AudioRecord opened and released.`).
+  - `-e mode portrait`: **PASS** (`Captured the companion view.`).
+  - `-e mode arrival`: **PASS** when run against a fresh rate-limit window (`Captured entrance, greeting, activity states and AudioTrack-driven speaking frames. Idle and reduced motion passed.`). Note: running `arrival` immediately after `companion` hits the 10 req/min per-user `/v1/speech/*` rate limit (`HTTP 429`).
+- **Updated Android auth & disclosure controls (`Api.kt`, `CompanionModel.kt`, `strings.xml`, `values-ml/strings.xml`):**
+  - `CompanionModel.signOut()` captures the active token, clears all local session/draft/conversation state synchronously, and fires best-effort Supabase `/auth/v1/logout?scope=local` revocation (handling HTTP 204 empty responses cleanly in `Api.kt`).
+  - `speech_disclosure` in English and Malayalam now accurately describes the configured local/backend speech server and on-device Android speech rather than Azure Speech.
 
-## Live provider status
+## Malayalam ASR, GPU acceleration, MMS, and latency benchmarks
+
+### 1. Malayalam ASR model selection (30-clip held-out independent human corpus, 274 words)
+
+Evaluated on 30 held-out real human recordings (`ai4bharat/IndicVoices_ml` spontaneous n=10, `openslr63_ml` read n=10 including numbers/measures/time, `common_voice_17_0_ml` n=4, `google/fleurs` n=4, `ai4bharat/Kathbath` n=2) using CUDA `int8_float16`, `vad_filter=True`, `max_length=888`, `max_new_tokens=884`, `condition_on_previous_text=False`, and quiet PCM peak normalization (`0.01 <= peak < 0.7`, max `4x` gain):
+
+| Model / Variant | License | Raw WER | Chillu-Eq WER (Edits) | Chillu-Eq CER | ML Script Correctness | Warm Median Latency | Delta VRAM | Peak RAM |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `small-malayalam-v2` (baseline) | Apache-2.0 | 92.3% | 91.6% (`251/274`) | 31.5% | 100.0% | 4.09 s | +443 MB | ~717 MB |
+| `large-v3-turbo` (`deepdml` CT2) | MIT | 308.4% | 308.4% (`845/274`) | 108.4% | 22.0% (Devanagari/loop drift) | 0.62 s | +1179 MB | — |
+| `vegam-medium-ml` (`kurianbenoy`) | MIT | 33.9% | 32.5% (`89/274`) | 8.3% | 100.0% | 2.83 s | +1083 MB | ~916 MB |
+| **`medium-ml-rmft` (`adalat-ai`, default)** | **Apache-2.0** | **34.7%** | **33.2% (`91/274`)** | **7.4%** | **100.0%** | **2.96 s** | **+1083 MB** | **~914 MB** |
+
+- **Per-category findings:** On `IndicVoices` spontaneous conversational Malayalam (`n=10`, closest to elder speech), `medium-ml-rmft` achieved **36.0% chillu-eq WER / 9.5% CER** vs. `vegam-medium-ml` **52.0% WER / 14.6% CER** and baseline `small-malayalam-v2` **92.0% WER / 42.8% CER**. `medium-ml-rmft` also preserved English loanwords (`കോവിഡ്`, `ഓർണമെന്റ്സ്`) better; its slightly higher word-edit count on `openslr63_ml` read sentences was primarily benign compound spacing (`രാത്രികൊണ്ട്` vs `രാത്രി കൊണ്ട്`) with lower overall CER (`7.4%`). Both `medium-ml-rmft` (`4/16` word edits, `4.1%` CER) and `vegam-medium-ml` (`3/16`, `4.8%` CER) dramatically improved over the `13/16` (`81.25%`) baseline on `fleurs-ml_in-{0,1}`. `vegam-medium-ml` remains selectable via `WHISPER_MALAYALAM_MODEL=vegam-medium-ml`.
+- **Root causes fixed:** (a) CTranslate2 halves `Whisper.max_length` internally (`448 -> 224`), truncating Malayalam byte-BPE utterances unless `max_length = 888` and `max_new_tokens = 884` are set; (b) cached `vegam-medium-int8` lacked `tokenizer.json` and `preprocessor_config.json`, risking offline failure or tiny-tokenizer fallback; (c) disabling `vad_filter` caused silence hallucinations (`'സമയം'`); (d) gated candidates (`ai4bharat/indic-conformer-600m-multilingual`, `bodhan-ai/indic-transcribe-core`, `sajilck/whisper-small-malayalam-v2`) returned HTTP 401 and were skipped cleanly.
+- **Quantization check:** Comparing `rmft` in `float16` (+2075 MB VRAM, 1632 MB RAM) vs `int8_float16` (+1083 MB VRAM, 914 MB RAM) across 6 paired clips showed identical output on 5/6 clips and near-identical wording on 1 clip; `int8_float16` fits both `whisper-small` (+443 MB) and `medium-ml-rmft` (+1083 MB) comfortably inside the RTX 4050's 6 GB VRAM.
+- **Safety boundary:** Editable transcript confirmation remains mandatory; Gemini never silently guesses or alters unclear medicine names, quantities, or times (synthetic MMS domain probes confirmed `"ഏഴ്"` vs `"ഏഴര"` and `"ഡെമോ മെഡ്"` errors require user review before sending).
+
+### 2. GPU acceleration & paired CPU vs GPU benchmark
+
+- **Root cause fixed:** `ctranslate2==4.9.1` saw the RTX 4050 (`int8_float16` supported) but failed on Windows with `RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`. Installing `nvidia-cublas-cu12==12.9.2.10`, `nvidia-cuda-nvrtc-cu12==12.9.86`, and `nvidia-cudnn-cu12==9.28.1.4` (`backend/requirements-cuda.txt`) and registering `.venv/Lib/site-packages/nvidia/*/bin` via `os.add_dll_directory` + `PATH` in `local_speech.py` enabled CUDA inference while retaining automatic GPU → CPU fallback under `WHISPER_DEVICE=auto`.
+- **Paired CPU vs GPU (6 stratified ML clips; 2 EN baseline clips):**
+  - `medium-ml-rmft` ML: **CUDA `int8_float16`** cold load `1.91s`, cold first clip `2.66s`, **warm median `1.83s`**, `+1083 MB` VRAM, `~914 MB` RAM vs **CPU `int8`** cold load `1.95s`, cold first `10.00s`, **warm median `10.49s`**, `~1540 MB` RAM (`~5.7x` speedup, identical `27.7%` raw / `25.5%` eq WER, `5.8%` CER).
+  - `whisper-small` EN (`fleurs-en_us-{0,1}`): **CUDA `int8_float16`** warm median **`0.29s`** vs **CPU `int8`** **`2.12s`** (`~7.3x` speedup, `10.0%` WER / `4/40` edits).
+
+### 3. TTS reliability & warm end-to-end latency
+
+- **Meta MMS findings & fixes:** Inspected `facebook-mms-eng` and `facebook-mms-mal` `vocab.json` and found digits `'7'`, `'8'`, `'9'` and uppercase/several Latin characters were absent, causing `"8:00 PM"` → `"00 pm"` and `"8 മണിക്ക്"` → `"മണിക്ക്"`. Added deterministic `prepare_tts_text` (time/number/unit expansion, old ZWJ chillu → atomic chillu normalization, Latin letter mapping in `ml-IN`) and `_condition_tts_waveform` (DC removal, 80 ms silence pad trim, safe peak normalization to `0.75`, PyAV `22050 → 16000 Hz` resampling, `clip=0`).
+- **Voice availability:** `facebook/mms-tts-eng` and `facebook/mms-tts-mal` are single-speaker models (`CC BY-NC 4.0`) with no separate male/female voice selector; MMS English exhibits mild VITS phonetic quirks (e.g., `"scheduled"` pronounced slightly like `"ski-dulled"` on round-trip check). The headless `aosp_atd` Android 34 emulator image contains no local TTS engine, so `AndroidSpeech` cleanly falls back to backend MMS. Android's `Voice` API does not standardize a `.gender` field; physical-device voice preview and male voice availability with `com.google.android.tts` require testing on real hardware (`AndroidSpeech` respects the user's configured default offline exact-locale voice first).
+- **Warm backend pipeline latency (CUDA Whisper + live `gemini-3.5-flash-lite` + conditioned MMS):**
+  - English conversation / reminder draft: STT `0.31–0.90s` + Gemini `1.14–1.28s` + MMS TTS `1.55–3.05s` = **`3.14–5.09s` warm total** (`clip=0`, lead `79–81 ms`, trail `80–111 ms`).
+  - Malayalam conversation / reminder draft: STT `1.63–1.73s` + Gemini `0.82–0.93s` + MMS TTS `2.34–2.59s` = **`4.89–5.14s` warm total** (`clip=0`, lead `80 ms`, trail `80 ms`).
+  - Optional `SPEECH_PREWARM=true` warms both Whisper models + both MMS models at server startup in `22.65s`.
+
+## Live provider status (verified & deferred scope)
 
 - **Live Supabase sign-in and identity.** The confirmed development account signed in with email/password (HTTP 200). The live Auth `/user` response (HTTP 200) matched the confirmed account and the JWT subject. The bearer session had a valid session ID, expected issuer, audience and role, and a future expiry.
 - **Backend authentication.** The auth-only FastAPI probe used the real Supabase Auth service and returned HTTP 200 on `/health`. A valid bearer passed authentication at the protected synthesis route and reached the Azure configuration gate. FastAPI returned HTTP 401 for missing, malformed, synthetic expired-claim and invalid-signature tokens. Live Auth rejected the invalid signature with HTTP 403. The expired-claim test exercised the local expiry check without waiting for a live session to expire.
@@ -150,13 +187,14 @@ Direct adapter integration generated the actual Gemini reply from one human utte
 
 On this workspace, dot-source `. ./.tooling/configure-android-supabase.ps1` from the repository root before running Gradle in PowerShell. The ignored helper reads the two public values from `backend/.env`. To repeat the Supabase test, run `.\.venv\Scripts\python.exe .tooling/verify-live-supabase.py --sign-in` interactively from the repository root. It prompts privately for the password and verifies Supabase sign-in and backend token validation before Gemini is configured. Use [SETUP.md](SETUP.md) for the full conversation smoke.
 
-## Known limitations
+## Remaining blockers and integration notes
 
-- `ActionDraftStore` and `ConversationService` history are memory-only (`max_drafts=1024`, 15-minute draft TTL, single backend worker); server restarts clear pending drafts and conversation turns until Member 2 adds database persistence.
-- `ReminderDraftBanner` is a read-only preview of the pending proposal; confirmation, editing on screen, Room storage, and `AlarmManager` scheduling are not implemented here because Member 2 owns them.
-- `companion` instrumentation exercises 10 speech fixture requests (matching the 10 req/min per-user speech rate limit), so running `-e mode arrival` immediately afterward within 60 seconds hits HTTP `429 RATE_LIMITED` unless the fixture server is restarted or 60 seconds elapse.
-- The time guard accepts explicit numeric AM/PM or 24-hour times plus common Malayalam numeric time phrases. It asks the user to restate unsupported or ambiguous expressions. The healthcare scheduler still owns checking future alarm times and local clock transitions.
-- Existing `companion` character arrival, visual captures, and `ml-IN` eSpeak fixture notes from checkpoint `be5aa46` remain applicable; live provider behavior and physical-phone ergonomics remain unverified.
+- **Deferred interactive / physical-device checks (assigned to combined integration & Member 2 device acceptance):** live Supabase Android sign-in/re-sign-in/account isolation with real test accounts, physical-phone microphone → CUDA Faster-Whisper → Gemini → Android native TTS / MMS fallback → AudioTrack mouth-sync verification, and `com.google.android.tts` male/female offline voice review.
+- **Cross-branch integration notes for Member 2 (`origin/feature/healthcare` `4fa5eca`):**
+  1. Wire `draft_store=care_adapters.ConversationDraftStoreAdapter(app.state.action_drafts)` when mounting Member 2's healthcare router alongside `create_app`. Cross-branch Python testing confirmed exact attribute/schema compatibility (`ActionDraftStore` ↔ `ConversationDraftStoreAdapter` ↔ `CreateReminderProposal`). Note minor error-code semantics: `ActionDraftStore.verify_confirmable` raises `409 STALE_DRAFT` both after `mark_confirmed` and on expiry, whereas `SupabaseCareStore`/`InMemoryDraftStore` distinguish `already_confirmed` and `DRAFT_EXPIRED`.
+  2. Bridge `CompanionModel.pendingReminderDraft` (`ValidatedReminderDraft`) / `setReminderDraftReceiver` / `reportReminderSchedulingResult(draft, ReminderSchedulingResult)` into Member 2's `ValidatedReminderProposal` UI flow (`HealthcareScreens.kt`) when resolving shared navigation (`Write`, `Reminders`, `Help` slots in `MainActivity.kt`).
+- `ActionDraftStore` and `ConversationService` history remain memory-only (`max_drafts=1024`, 15-minute draft TTL, single backend worker); server restarts clear pending in-memory conversation state while confirmed reminders persist in Member 2's Room + Supabase PostgreSQL store after branch merge.
+- `ReminderDraftBanner` remains a read-only preview of the pending proposal until combined with Member 2's confirmation screen, Room storage, and `AlarmManager` scheduling.
 
 ## Reproduce instrumentation
 

@@ -341,8 +341,12 @@ internal class CompanionModel @JvmOverloads constructor(
     }
 
     fun signOut() {
+        val activeToken = token
         cancel()
         clearSession()
+        if (!activeToken.isNullOrBlank()) {
+            viewModelScope.launch { api.signOut(activeToken) }
+        }
     }
 
     override fun onCleared() {

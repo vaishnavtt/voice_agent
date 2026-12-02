@@ -49,7 +49,7 @@
     <string name="retry">വീണ്ടും ശ്രമിക്കുക</string>
     <string name="transcript">തിരിച്ചറിഞ്ഞ വാചകം — അയയ്ക്കും മുമ്പ് തിരുത്താം</string>
     <string name="handwriting_preview">കൈയെഴുത്ത് — അയയ്ക്കും മുമ്പ് തിരുത്താം</string>
-    <string name="speech_disclosure">റെക്കോർഡിംഗുകളും ശബ്ദമായി വായിക്കാനുള്ള വാചകവും Azure Speech-ലേക്ക് അയയ്ക്കും.</string>
+    <string name="speech_disclosure">ശബ്ദ റെക്കോർഡിംഗുകൾ ക്രമീകരിച്ച സ്പീച്ച് സെർവറിൽ വാചകമാക്കും; മറുപടികൾ Android ഉപകരണത്തിലോ ക്രമീകരിച്ച ബാക്ക്‌എൻഡ് സേവനത്തിലോ വായിക്കും.</string>
     <string name="error_mic_permission">സംസാരിക്കാൻ ആപ്പ് ക്രമീകരണങ്ങളിൽ മൈക്രോഫോൺ അനുമതി നൽകുക. ടൈപ്പ് ചെയ്യാനും കഴിയും.</string>
     <string name="error_recording">റെക്കോർഡിംഗ് പൂർത്തിയാക്കാൻ കഴിഞ്ഞില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
     <string name="error_no_speech">സംസാരം കണ്ടെത്തിയില്ല. വീണ്ടും റെക്കോർഡ് ചെയ്യുക.</string>

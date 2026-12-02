@@ -31,8 +31,9 @@ class Settings(BaseSettings):
     speech_tts_provider: Literal["android", "mms", "azure"] = "android"
     speech_model_dir: Path = Path("../.tooling/speech-models")
     whisper_model: Literal["base", "small", "medium", "large-v3-turbo"] = "small"
-    whisper_malayalam_model: Literal["small-malayalam-v2", "shared"] = "small-malayalam-v2"
+    whisper_malayalam_model: Literal["medium-ml-rmft", "vegam-medium-ml", "small-malayalam-v2", "shared"] = "medium-ml-rmft"
     whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
+    speech_prewarm: bool = False
     local_speech_timeout_seconds: float = Field(default=28, ge=1, le=30)
     azure_speech_key: SecretStr | None = None
     azure_speech_region: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9]{1,30}$")

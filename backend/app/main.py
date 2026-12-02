@@ -143,6 +143,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             app.state.synthesizer = azure if config.speech_tts_provider == "azure" else None
             if config.speech_tts_provider == "mms":
                 app.state.synthesizer = MmsSpeech(config)
+            if config.speech_prewarm:
+                for component in (app.state.transcriber, app.state.synthesizer):
+                    if hasattr(component, "warm"):
+                        await asyncio.to_thread(component.warm)
             app.state.speech_rate = SpeechRateLimit()
             yield
 
