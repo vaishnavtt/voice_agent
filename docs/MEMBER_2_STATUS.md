@@ -2,9 +2,9 @@
 
 **Branch:** `feature/healthcare`  
 **Starting baseline commit:** `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`  
-**Latest published Member 2 commit (prior):** `9f8f3405c8a4ceb318931e72395efb35a097ea0a`  
+**Latest published Member 2 commit (prior):** `1ce500bdcfd3141189dd7448f3f5500c440a4f43`  
 **Member 1 reference checkpoints inspected:** `8423b876923e6da379ccd43a756a68f923bf46cd` and `ce33928c663ef4deb4a87e3c219143bd6536cd5f` (`origin/feature/ai-companion`, read-only)  
-**Overall Verdict:** **PARTIAL** — Backend (`39/39`), live Supabase 2-account RLS/CRUD/confirmation verification, and Android build/unit-tests/lint all **PASSED**. Security Advisor `rls_auto_enable()` permission tightening and CLI `migration repair` are documented below (blocked in this shell due to absent `supabase` CLI / `SUPABASE_ACCESS_TOKEN` / `SUPABASE_DB_URL` and pending explicit admin approval for `rls_auto_enable()`), and Leaked Password Protection requires a paid Supabase plan (not enabled on Free plan). Final joint integration & physical-device acceptance with Member 1's combined APK remain pending.
+**Overall Verdict:** **PARTIAL** — Backend (`39/39`), live Supabase 2-account RLS/CRUD/confirmation verification, `rls_auto_enable()` security hardening + transactional automatic-RLS verification, migration-history reconciliation (`202612020001` & `20261202205243` both `applied`), and Android build/unit-tests/lint all **PASSED**. Security Advisors dropped from 3 warnings to 1 (`auth_leaked_password_protection` — Free-plan limitation). Remaining items are joint Member 1 AI branch integration and final physical-device acceptance testing with the combined APK.
 
 ---
 
@@ -51,19 +51,18 @@
 
 ## 4. Security Advisor Review & Migration-History Reconciliation
 
-- **Supabase Security Advisor (Dashboard snapshot):** 0 errors, 3 warnings, 0 info:
-  1. `Public Can Execute SECURITY DEFINER Function` — `public.rls_auto_enable()` (event trigger `ensure_rls`, `ddl_command_end`, enabled `O`). **Preserved** (do not delete or disable). Proposed narrowly scoped fix (pending explicit approval + admin DB connection):
-     ```sql
-     revoke execute on function public.rls_auto_enable() from public, anon, authenticated;
-     ```
-     Verify afterward inside a rolled-back transaction (`begin; create table public._tmp_rls_check (id int); select relrowsecurity from pg_class where relname = '_tmp_rls_check'; rollback;`) that `ensure_rls` still enables RLS automatically and `anon`/`authenticated` cannot execute `rls_auto_enable()`.
-  2. `Signed-In Users Can Execute SECURITY DEFINER Function` — same `public.rls_auto_enable()` event trigger.
-  3. `Leaked Password Protection Disabled` — Auth: **Free-plan limitation** (Supabase HaveIBeenPwned leaked-password protection requires Pro plan or higher; no paid upgrade performed).
-- **Migration-History Reconciliation:** `202612020001_healthcare_core.sql` was manually applied via SQL Editor and **must not be reapplied**. `supabase` CLI, `SUPABASE_ACCESS_TOKEN`, and `SUPABASE_DB_URL` are not configured in this shell. From an authorized machine linked to `qelmpbgbxrxzguriqeme`, verify and repair history metadata (without re-running SQL):
-  ```powershell
-  supabase migration list --linked
-  supabase migration repair --status applied 202612020001
-  ```
+- **Team Approval & Preflight:** Member 1 explicitly approved restricting `public.rls_auto_enable()`. Preflight verified `owner = postgres`, `SECURITY DEFINER`, `search_path=pg_catalog`, and event trigger `ensure_rls` (`ddl_command_end`, enabled `O`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO`).
+- **Security Correction Executed & Verified:**
+  - Executed `revoke execute on function public.rls_auto_enable() from public, anon, authenticated;` inside a transaction with savepoint rollback verification on disposable table `public._tmp_rls_auto_enable_verify`.
+  - **Before:** `pub_exec = true`, `anon_exec = true`, `auth_exec = true`. **After:** `pub_exec = false`, `anon_exec = false`, `auth_exec = false`, `ensure_rls = O`, `disposable_rls_enabled = true`, and disposable table cleanly rolled back (`to_regclass = null`).
+  - **Healthcare Preservation:** All 4 healthcare tables, RLS policies, composite FKs, and `record_confirmed_ai_reminder` (`service_role = true`, `authenticated = false`) remained intact, and post-fix live 2-account regression passed (`39/39` backend tests, `6/6` Android unit tests, `:app:assembleDebug`, `:app:lintDebug`).
+- **Supabase Security Advisor (Before vs After):**
+  - **Before:** 0 errors, 3 warnings (`anon_security_definer_function_executable`, `authenticated_security_definer_function_executable`, `auth_leaked_password_protection`).
+  - **After (`supabase db advisors --remote --type security`):** 0 errors, **1 warning** (`auth_leaked_password_protection` — Free-plan limitation; HaveIBeenPwned protection requires Pro plan or higher; no paid upgrade performed).
+- **Migration-History Reconciliation:**
+  - Original migration `202612020001_healthcare_core.sql` was **not** reapplied or modified.
+  - Created separate security migration `supabase/migrations/20261202205243_restrict_rls_auto_enable_execution.sql` via `supabase migration new`.
+  - Reconciled remote history via `supabase migration repair --remote --status applied 202612020001 20261202205243` and verified `supabase migration list --remote` shows both `202612020001` and `20261202205243` as `applied`.
 
 ## 5. Remaining Integration & Device Acceptance
 
