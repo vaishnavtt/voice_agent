@@ -1,18 +1,20 @@
-# Member 2 physical Android voice test
+# Member 2 combined Android acceptance
 
-**Pending physical-device acceptance.** Use fictional medicine names and consented voices. The debug APK is a test artifact. The backend uses Gemini, Supabase and Faster-Whisper. Android uses a downloaded voice or the explicitly enabled local MMS fallback.
+**Pending physical-device acceptance.** Use fictional medicine names, consented voices and confirmed test accounts. The debug APK includes the companion and healthcare screens. The backend uses Gemini, Supabase and Faster-Whisper. Android uses an installed offline voice or the explicitly enabled local MMS fallback.
 
 ## APK and account
 
-- Build from `feature/ai-companion` using JDK 17 and Android SDK 35. Follow [SETUP.md](SETUP.md) for the Gradle wrapper and public project settings. For this workspace run `. ./.tooling/configure-android-supabase.ps1` before Gradle. Other clones can set the documented `ORG_GRADLE_PROJECT_*` variables.
+- Use the combined APK or build from the local `integration/hackathon` checkpoint using JDK 17 and Android SDK 35. Record `git rev-parse HEAD` with the build. Follow [SETUP.md](SETUP.md) for the Gradle wrapper and public project settings. For this workspace run `. ./.tooling/configure-android-supabase.ps1` before Gradle. Other checkouts can set the documented `ORG_GRADLE_PROJECT_*` variables.
 - Artifact: `android/app/build/outputs/apk/debug/app-debug.apk`.
-- SHA-256 for the finalized `feature/ai-companion` build: `41492b0b31639bcce57d77e8318d887f4a27a5bdc79f46e646947e291c737c60` (signer SHA-256: `eabefade65815d7ebbd4c189fa44ec6efb70ebb60c37046deb2bb3c52e21e639`). Note: Member 2 will rebuild a combined APK after merging `feature/ai-companion` + `feature/healthcare` (`4fa5eca`).
+- Use the SHA-256 recorded for the combined artifact in [the completion status](PROJECT_COMPLETION_STATUS.md).
 - Confirm the digest with `Get-FileHash -Algorithm SHA256 <apk>` and check the signature with `apksigner verify --verbose <apk>`. A different local build or signing key will produce a different digest. Android requires a matching signing key to update an existing install. Ask before clearing an existing test installation because removal deletes its data.
 - Use a dedicated confirmed Supabase email/password account in the same project as FastAPI. Type the credentials on the device. Keep project configuration, passwords and all tokens out of recordings and logs. Only the public Supabase URL, publishable key and backend origin belong in the mobile build.
 
 ## Backend connectivity
 
 **USB with ADB reverse is the default.** Connect the phone by USB to the computer running FastAPI. Enable developer options and USB debugging. Accept that computer's debugging authorization. If running FastAPI on your computer, clone the branch and use [SETUP.md](SETUP.md) to prepare the Faster-Whisper and optional MMS models. Arrange Gemini access through an approved secret-sharing channel, or use the computer that already has access. Keep the Gemini key in ignored `backend/.env`.
+
+In ignored `backend/.env`, configure `GEMINI_API_KEY`, `GEMINI_MODEL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY`. Use the server-only secret from the shared Supabase project's API Keys settings for the confirmation RPC. Keep it local to FastAPI. Use `SPEECH_STT_PROVIDER=faster_whisper`, `WHISPER_MODEL=small`, `WHISPER_MALAYALAM_MODEL=medium-ml-rmft` and `WHISPER_DEVICE=auto`. `SPEECH_PREWARM=true` loads existing models before the first request. Start one worker. Use the already migrated database.
 
 From the checkout root on the backend computer:
 
@@ -53,8 +55,13 @@ Mark each row PASS or FAIL, or record BLOCKED with the reason. Record English an
 | Playback controls | Pause and resume mid-sentence. Stop speaking, replay once, and test mute/unmute. Verify captions remain visible, playback does not overlap, and Talk is unavailable during playback. |
 | Capture limits | Start a fresh recording and leave it running. Verify it stops after at most 30 seconds. Cancel another recording and verify no transcript is sent. |
 | Failure and recovery | With a fictional draft visible, remove ADB reverse or disconnect the private network and try Send. Expect a readable failure and preserved input. Restore the connection and retry once, then verify idle. A disconnected USB route can still leave the phone's Internet working for Supabase. |
-| Reminder handoff | Ask for a daily fictional medicine reminder by voice. Edit the transcript if necessary. When the integrated healthcare build is available, supply the fake medicine name through handwriting. Verify the draft is still unscheduled before explicit confirmation and confirm only in the healthcare UI. Compare the reported result with actual alarm and notification behavior. |
-| Logout and restart | Sign out. Verify the empty sign-in form returns. Force-stop and reopen the app, and verify it asks for sign-in again. Where a second approved test account is available, check that it starts with a clean conversation and cannot see the first account's draft. |
+| Handwriting | Sign in first. Open Write, select English and recognize a short sample using the installed language model. Review the candidates and choose one. Verify it opens the editable conversation composer and waits for Send. Repeat in Malayalam. Record the available model and recognition evidence independently for each language. |
+| AI reminder and repeat confirmation | Ask by voice for a daily fictional medicine reminder at an exact time. Verify that the companion asks for the missing name. Provide it through Write, review the candidate and tap Send. Open Reminders and verify the exact name, time, time zone and recurrence. Verify the list has no new reminder before confirmation. Grant notification and exact alarm permissions and confirm explicitly. Verify one cloud record and one device reminder under the correct account. Check that the companion only reports scheduling success after alarm registration. |
+| Cancellation and failure recovery | Cancel an unconfirmed draft and verify no reminder is created. Change a second draft's time and confirm only the latest version. For another fictional draft, deny exact alarms and confirm. Expect an explicit scheduling failure. Grant permission and use Retry alarm on the saved reminder. Confirm that the retry preserves the same local reminder and cloud ID. |
+| Manual reminder and notification | Add a fictional one-time reminder for two minutes ahead, edit it, then lock the phone. Wait for the generic notification at the edited time. Repeat with throwaway local reminders for Taken, Snooze and Skip. Verify owner-scoped activity, the ten-minute snooze, rescheduling of an enabled recurrence after reboot, and no alarm for a removed local reminder. Notification actions require the matching signed-in session. After reboot, sign in and use the app for these actions. Device edits and actions are local to this phone. |
+| Trusted contact and Help | Add a consenting test contact in Trusted contacts and mark it primary. Open Help, select the trusted contact and verify that the native dialer displays the correct number. Back out before calling. Do the same for the emergency dialer entry and back out before calling. |
+| Logout and account isolation | Sign out. Verify the empty sign-in form returns. Force-stop and reopen the app and verify it requests sign-in again. Sign in with a second approved test account. The second account cannot see the first account's conversation, drafts, local reminders or trusted contacts. |
+| Accessibility | Try the main actions, handwriting review, reminder confirmation and Help with 150% system font size, TalkBack and reduced motion. Mark any clipped controls or missing focus labels. |
 
 ## Evidence and troubleshooting
 

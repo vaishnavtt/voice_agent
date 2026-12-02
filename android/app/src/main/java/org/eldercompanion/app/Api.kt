@@ -37,12 +37,23 @@ internal enum class Failure {
 internal enum class InputSource(val wireValue: String) { TYPED("typed"), VOICE("voice"), HANDWRITING("handwriting") }
 internal class ApiFailure(val reason: Failure) : Exception()
 
+internal data class ConfirmedReminderReceipt(
+    val id: String, val ownerId: String, val date: String, val enabled: Boolean,
+    val confirmedAtMillis: Long, val version: Int, val medicineName: String,
+    val time: java.time.LocalTime, val timezone: String, val recurrence: String, val instructions: String?,
+)
+
 internal interface CompanionBackend {
     suspend fun signIn(email: String, password: String): String
     suspend fun signOut(token: String) = Unit
     suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): ConversationReply
     suspend fun transcribe(token: String, wav: ByteArray, locale: String): String
     suspend fun synthesize(token: String, text: String, locale: String): SpeechAudio
+    suspend fun confirmReminder(token: String, draftId: UUID, version: Int, conversation: UUID): ConfirmedReminderReceipt =
+        throw ApiFailure(Failure.SERVICE)
+    suspend fun cancelReminderDraft(token: String, draftId: UUID, version: Int, conversation: UUID) {
+        throw ApiFailure(Failure.SERVICE)
+    }
 }
 
 internal class Api : CompanionBackend {
@@ -53,6 +64,44 @@ internal class Api : CompanionBackend {
         .followSslRedirects(false)
         .build()
     private val json = "application/json".toMediaType()
+
+    override suspend fun confirmReminder(
+        token: String, draftId: UUID, version: Int, conversation: UUID,
+    ): ConfirmedReminderReceipt {
+        val body = JSONObject().put("version", version).put("confirmed", true)
+            .put("conversation_id", conversation.toString())
+        val request = backend(token, "/v1/action-drafts/$draftId/confirm")
+            .post(body.toString().toRequestBody(json)).build()
+        val response = execute(request, onError = ::reminderFailure)
+        return try {
+            check(response.getString("status") in setOf("confirmed", "already_confirmed"))
+            val record = response.getJSONObject("reminder")
+            ConfirmedReminderReceipt(
+                UUID.fromString(record.getString("id")).toString(),
+                UUID.fromString(record.getString("owner_id")).toString(),
+                java.time.LocalDate.parse(record.getString("date")).toString(),
+                record.getBoolean("enabled"),
+                java.time.OffsetDateTime.parse(record.getString("confirmed_at")).toInstant().toEpochMilli(),
+                record.getInt("version"),
+                record.getString("medicine_name"),
+                java.time.LocalTime.parse(record.getString("time")),
+                record.getString("timezone"),
+                record.getString("recurrence"),
+                record.opt("instructions") as? String,
+            )
+        } catch (_: Exception) {
+            throw ApiFailure(Failure.SERVICE)
+        }
+    }
+
+    override suspend fun cancelReminderDraft(token: String, draftId: UUID, version: Int, conversation: UUID) {
+        val body = JSONObject().put("version", version).put("conversation_id", conversation.toString())
+        val request = backend(token, "/v1/action-drafts/$draftId/cancel")
+            .post(body.toString().toRequestBody(json)).build()
+        if (execute(request, onError = ::reminderFailure).optString("status") != "cancelled") {
+            throw ApiFailure(Failure.SERVICE)
+        }
+    }
 
     override suspend fun signIn(email: String, password: String): String {
         if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_PUBLISHABLE_KEY.isBlank()) {
@@ -211,6 +260,10 @@ internal class Api : CompanionBackend {
 
     private fun speechFailure(status: Int, code: String?): Failure =
         backendFailure(status, code).let { if (it == Failure.SERVICE) Failure.SPEECH else it }
+
+    private fun reminderFailure(status: Int, code: String?): Failure =
+        if (code in setOf("STALE_DRAFT", "DRAFT_EXPIRED", "NOT_FOUND")) Failure.INVALID
+        else backendFailure(status, code)
 
     private suspend fun execute(request: Request, limit: Long = 65_536,
                                 onError: (Int, String?) -> Failure): JSONObject =

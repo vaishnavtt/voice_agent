@@ -13,6 +13,8 @@ import httpx
 from starlette.exceptions import HTTPException
 
 from .auth import SupabaseAuthenticator
+from .care import (CareStoreProtocol, ConversationDraftStoreAdapter, DraftStoreProtocol,
+                   SupabaseCareStore, create_care_router)
 from .config import Settings, get_settings
 from .conversation import ActionDraftStore, ConversationService
 from .errors import ApiError, unauthorized
@@ -79,8 +81,10 @@ class RequestBoundary:
 
         try:
             path = scope["path"]
-            if scope["method"] == "POST" and (path.startswith("/v1/conversations/")
-                                               or path.rstrip("/") == "/v1/speech/synthesis"):
+            if scope["method"] in ("POST", "PATCH") and (
+                path.startswith(("/v1/conversations/", "/v1/care/", "/v1/action-drafts/"))
+                or path.rstrip("/") == "/v1/speech/synthesis"
+            ):
                 content_type = Request(scope).headers.get("content-type", "").split(";", 1)[0]
                 if content_type.strip().lower() != "application/json":
                     raise ApiError(415, "INVALID_INPUT", "Send a JSON message.")
@@ -123,12 +127,18 @@ class RequestBoundary:
                         request_id, status, (monotonic() - started) * 1000)
 
 
-def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    care_store: CareStoreProtocol | None = None,
+    draft_store: DraftStoreProtocol | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config = settings if settings is not None else get_settings()
         async with httpx.AsyncClient(transport=transport, follow_redirects=False,
-                                     timeout=httpx.Timeout(config.provider_timeout_seconds, connect=4),
+                                     timeout=httpx.Timeout(config.provider_timeout_seconds, connect=10),
                                      limits=httpx.Limits(max_connections=64)) as client:
             app.state.auth = SupabaseAuthenticator(client, config)
             app.state.action_drafts = ActionDraftStore()
@@ -148,10 +158,14 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                     if hasattr(component, "warm"):
                         await asyncio.to_thread(component.warm)
             app.state.speech_rate = SpeechRateLimit()
+            app.state.care_store = care_store if care_store is not None else SupabaseCareStore(client, config)
+            app.state.draft_store = (draft_store if draft_store is not None
+                                     else ConversationDraftStoreAdapter(app.state.action_drafts))
             yield
 
     app = FastAPI(title="Elder Companion", lifespan=lifespan)
     app.add_middleware(RequestBoundary)
+    app.include_router(create_care_router())
 
     @app.exception_handler(ApiError)
     async def application_error(request: Request, exc: ApiError):

@@ -118,6 +118,7 @@ class StoredActionDraft:
     updated_at: datetime
     expires_at: datetime
     status: Literal["pending", "confirmed", "cancelled"] = "pending"
+    confirmation_started: bool = False
 
     def to_action(self) -> ReminderProposalAction:
         return ReminderProposalAction(
@@ -177,6 +178,8 @@ class ActionDraftStore:
                 and existing.status == "pending" and existing.expires_at > now):
             if existing.payload == payload:
                 return existing
+            if existing.confirmation_started:
+                raise ApiError(409, "STALE_DRAFT", "Finish the current reminder confirmation first.")
             revised = replace(existing, payload=payload, version=existing.version + 1,
                               updated_at=now, expires_at=now + self.ttl)
             self.drafts[revised.draft_id] = revised
@@ -230,6 +233,43 @@ class ActionDraftStore:
 
     def mark_confirmed(self, owner_id: UUID, draft_id: UUID, version: int) -> StoredActionDraft:
         draft = self.verify_confirmable(owner_id, draft_id, version)
+        return self._finish_confirmation(draft)
+
+    def read_for_confirmation(self, owner_id: UUID, draft_id: UUID, version: int,
+                              conversation_id: UUID | None = None) -> StoredActionDraft:
+        now = self._clock()
+        self._purge(now)
+        draft = self.drafts.get(draft_id)
+        if draft is None:
+            raise ApiError(404, "NOT_FOUND", "Reminder draft was not found.")
+        if draft.owner_id != owner_id:
+            raise ApiError(403, "FORBIDDEN", "You cannot access this reminder draft.")
+        if draft.version != version or draft.status == "cancelled" or (
+            conversation_id is not None and conversation_id != draft.conversation_id
+        ):
+            raise ApiError(409, "STALE_DRAFT", "This reminder proposal is outdated.")
+        if draft.status == "pending" and draft.expires_at <= now:
+            raise ApiError(409, "DRAFT_EXPIRED", "This reminder proposal has expired.")
+        return draft
+
+    def reserve_confirmation(self, owner_id: UUID, draft_id: UUID, version: int) -> None:
+        draft = self.read_for_confirmation(owner_id, draft_id, version)
+        if not draft.confirmation_started:
+            self.drafts[draft_id] = replace(draft, confirmation_started=True)
+
+    def complete_reserved_confirmation(self, owner_id: UUID, draft_id: UUID, version: int) -> None:
+        draft = self.drafts.get(draft_id)
+        if draft and draft.owner_id == owner_id and draft.version == version and draft.confirmation_started:
+            self._finish_confirmation(draft)
+
+    def cancel_pending(self, owner_id: UUID, draft_id: UUID, version: int, conversation_id: UUID) -> None:
+        draft = self.read_for_confirmation(owner_id, draft_id, version, conversation_id)
+        if draft.confirmation_started or draft.status != "pending":
+            raise ApiError(409, "STALE_DRAFT", "This draft can no longer be cancelled.")
+        self.drafts[draft_id] = replace(draft, status="cancelled", updated_at=self._clock())
+        self.active_by_conversation.pop((owner_id, conversation_id), None)
+
+    def _finish_confirmation(self, draft: StoredActionDraft) -> StoredActionDraft:
         draft = replace(draft, status="confirmed", updated_at=self._clock())
         self.drafts[draft.draft_id] = draft
         conv_key = (draft.owner_id, draft.conversation_id)

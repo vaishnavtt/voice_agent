@@ -24,6 +24,10 @@ import org.eldercompanion.app.companion.ReminderHandoffCoordinator
 import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
 import org.eldercompanion.app.companion.extractJwtSubject
+import org.eldercompanion.app.healthcare.HealthcareRepository
+import org.eldercompanion.app.healthcare.ReminderNotifications
+import org.eldercompanion.app.healthcare.ReminderProposalContract
+import org.eldercompanion.app.healthcare.ScheduleResult
 import org.eldercompanion.app.speech.Microphone
 import org.eldercompanion.app.speech.AndroidSpeech
 import org.eldercompanion.app.speech.Mouth
@@ -44,6 +48,7 @@ internal class CompanionModel @JvmOverloads constructor(
     private val playback = Playback(application)
     private val androidSpeech = AndroidSpeech(application)
     private val handoff = ReminderHandoffCoordinator(reminderHandoff, clockMillis)
+    private val healthcare by lazy { HealthcareRepository(application) }
     private var token: String? = null
     private var currentUserId: UUID? = null
     private var conversationId = UUID.randomUUID()
@@ -88,6 +93,38 @@ internal class CompanionModel @JvmOverloads constructor(
     val canRecord get() = signedIn && !busy && draft.isBlank()
     val canReplay get() = signedIn && !busy && !muted && lastReply != null
     val canRetry get() = failure != null && retry != null
+    val healthcareOwnerId get() = currentUserId?.toString()
+
+    suspend fun confirmHealthcareDraft(draft: ValidatedReminderDraft): ScheduleResult {
+        if (validateReminderDraftForConfirmation(draft) !is HandoffOutcome.Accepted) throw ApiFailure(Failure.INVALID)
+        val receipt = withAuthenticatedSession {
+            api.confirmReminder(it, draft.draftId, draft.version, draft.conversationId)
+        }
+        if (receipt.ownerId != healthcareOwnerId || receipt.version != draft.version) throw ApiFailure(Failure.SERVICE)
+        val schedule = healthcare.persistAndSchedule(ReminderProposalContract.fromCompanion(draft), receipt)
+        reportReminderSchedulingResult(
+            draft, if (schedule.isScheduled) ReminderSchedulingResult.Scheduled(receipt.id) else ReminderSchedulingResult.Failed,
+        )
+        return schedule
+    }
+
+    suspend fun cancelHealthcareDraft(draft: ValidatedReminderDraft) {
+        if (validateReminderDraftForConfirmation(draft) !is HandoffOutcome.Accepted) throw ApiFailure(Failure.INVALID)
+        withAuthenticatedSession { api.cancelReminderDraft(it, draft.draftId, draft.version, draft.conversationId) }
+        reportReminderSchedulingResult(draft, ReminderSchedulingResult.Cancelled)
+    }
+
+    suspend fun retryHealthcareSchedule(reminderId: String): ScheduleResult? {
+        val ownerId = healthcareOwnerId ?: return null
+        val schedule = healthcare.retrySchedule(ownerId, reminderId)
+        val draft = pendingReminderDraft
+        if (schedule?.isScheduled == true && draft != null &&
+            healthcare.hasReceipt(ownerId, draft.draftId.toString(), draft.version, reminderId)
+        ) {
+            reportReminderSchedulingResult(draft, ReminderSchedulingResult.Scheduled(reminderId))
+        }
+        return schedule
+    }
 
     /** Shared request boundary for feature controllers. Keep the bearer inside the request. */
     suspend fun <T> withAuthenticatedSession(request: suspend (String) -> T): T =
@@ -96,7 +133,9 @@ internal class CompanionModel @JvmOverloads constructor(
             val session = conversationId
             try {
                 val value = request(current)
-                if (conversationId != session || token != current) throw ApiFailure(Failure.SESSION)
+                if (conversationId != session || token != current) {
+                    throw ApiFailure(Failure.SESSION)
+                }
                 value
             } catch (error: ApiFailure) {
                 if (error.reason == Failure.SESSION && conversationId == session && token == current) clearSession()
@@ -154,6 +193,7 @@ internal class CompanionModel @JvmOverloads constructor(
         val nextConversationId = UUID.randomUUID()
         token = accessToken
         currentUserId = userId
+        ReminderNotifications.signedInOwner = userId.toString()
         conversationId = nextConversationId
         handoff.bindSession(userId, nextConversationId)
         publishReminderDraft()
@@ -179,7 +219,10 @@ internal class CompanionModel @JvmOverloads constructor(
     private fun prepareDraft(text: String, source: InputSource, inputLocale: String): Boolean {
         val value = text.trim()
         if (value.isEmpty() || value.codePointCount(0, value.length) > 2000 ||
-            inputLocale !in setOf("en-IN", "ml-IN")) return false
+            inputLocale !in setOf("en-IN", "ml-IN")
+        ) {
+            return false
+        }
         draft = value
         draftSource = source
         draftLocale = inputLocale
@@ -350,6 +393,9 @@ internal class CompanionModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        if (ReminderNotifications.signedInOwner == healthcareOwnerId) {
+            ReminderNotifications.signedInOwner = null
+        }
         androidSpeech.close()
         super.onCleared()
     }
@@ -362,6 +408,7 @@ internal class CompanionModel @JvmOverloads constructor(
 
     private fun clearSession() {
         token = null
+        ReminderNotifications.signedInOwner = null
         currentUserId = null
         signedIn = false
         conversationId = UUID.randomUUID()

@@ -38,8 +38,15 @@ import androidx.lifecycle.ViewModelProvider
 import java.util.Locale
 import org.eldercompanion.app.companion.Avatar
 import org.eldercompanion.app.companion.ReminderRecurrence
+import org.eldercompanion.app.companion.ReminderDraftReceiver
 import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
+import org.eldercompanion.app.handwriting.HandwritingScreen
+import org.eldercompanion.app.healthcare.EmergencyHelpScreen
+import org.eldercompanion.app.healthcare.ReminderProposalContract
+import org.eldercompanion.app.healthcare.RemindersScreen
+
+private enum class CareDestination { WRITE, REMINDERS, CONTACTS, HELP }
 
 class MainActivity : ComponentActivity() {
     private lateinit var model: CompanionModel
@@ -90,11 +97,54 @@ private fun CompanionApp(model: CompanionModel) {
             } else permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    BackHandler(model.inConversation, onBack = model::leaveConversation)
+    var destination by remember { mutableStateOf<CareDestination?>(null) }
+    var handedOffDraft by remember(model) { mutableStateOf<ValidatedReminderDraft?>(null) }
+    var handwritingRejected by remember { mutableStateOf(false) }
+    DisposableEffect(model) {
+        model.setReminderDraftReceiver(ReminderDraftReceiver { handedOffDraft = it })
+        onDispose { model.setReminderDraftReceiver(ReminderDraftReceiver {}) }
+    }
+    LaunchedEffect(model.signedIn) {
+        if (!model.signedIn) handedOffDraft = null
+    }
+    val activeDraft = model.pendingReminderDraft?.let { pending ->
+        handedOffDraft?.takeIf { it == pending } ?: pending
+    }
+    BackHandler(model.inConversation || destination != null) {
+        if (destination != null) destination = null else model.leaveConversation()
+    }
     Scaffold { padding ->
         val frame = Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)
-        if (model.inConversation) {
-            ConversationScreen(model, label, record, frame.imePadding())
+        val section = destination
+        if (section == CareDestination.WRITE) {
+            Column(frame.imePadding()) {
+                if (handwritingRejected) Text(label(R.string.handwriting_handoff_unavailable))
+                HandwritingScreen(
+                    locale = model.locale, onLocaleChange = { model.locale = it }, label = label,
+                    onBack = { destination = null },
+                    onSendToConversation = {
+                        handwritingRejected = !model.prepareConfirmedInput(it, InputSource.HANDWRITING, model.locale)
+                        if (!handwritingRejected) destination = null
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else if (section == CareDestination.REMINDERS) {
+            RemindersScreen(
+                ownerId = model.healthcareOwnerId,
+                pendingProposal = activeDraft?.let(ReminderProposalContract::fromCompanion),
+                onConfirmProposal = { model.confirmHealthcareDraft(requireNotNull(activeDraft)) },
+                onCancelProposal = { model.cancelHealthcareDraft(requireNotNull(activeDraft)) },
+                onRetrySchedule = model::retryHealthcareSchedule,
+                label = label, onBack = { destination = null }, modifier = frame.imePadding(),
+            )
+        } else if (section == CareDestination.HELP || section == CareDestination.CONTACTS) {
+            EmergencyHelpScreen(
+                ownerId = model.healthcareOwnerId, label = label, onBack = { destination = null },
+                modifier = frame.imePadding(), openContacts = section == CareDestination.CONTACTS,
+            )
+        } else if (model.inConversation) {
+            ConversationScreen(model, label, record, { destination = CareDestination.REMINDERS }, frame.imePadding())
         } else {
             Column(frame.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -130,12 +180,17 @@ private fun CompanionApp(model: CompanionModel) {
                         contentDescription = label(R.string.reduced_motion)
                     })
                 }
-                for (name in listOf(R.string.write, R.string.reminders, R.string.help)) {
-                    Column(Modifier.fillMaxWidth()) {
-                        OutlinedButton({}, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = false) {
-                            Text(label(name), style = MaterialTheme.typography.titleLarge)
-                        }
-                        Text(label(R.string.upcoming), style = MaterialTheme.typography.bodyMedium)
+                for ((target, name) in listOf(
+                    CareDestination.WRITE to R.string.write,
+                    CareDestination.REMINDERS to R.string.reminders,
+                    CareDestination.CONTACTS to R.string.manage_trusted_contacts,
+                    CareDestination.HELP to R.string.help,
+                )) {
+                    OutlinedButton({
+                        handwritingRejected = false
+                        destination = target
+                    }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(label(name), style = MaterialTheme.typography.titleLarge)
                     }
                 }
             }
@@ -157,7 +212,7 @@ private fun LanguagePicker(model: CompanionModel, label: (Int) -> String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConversationScreen(
-    model: CompanionModel, label: (Int) -> String, record: () -> Unit, modifier: Modifier,
+    model: CompanionModel, label: (Int) -> String, record: () -> Unit, review: () -> Unit, modifier: Modifier,
 ) {
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val focus = LocalFocusManager.current
@@ -224,15 +279,24 @@ private fun ConversationScreen(
                         }
                     }
                 }
-                if (pendingDraft != null) item { ReminderDraftBanner(pendingDraft, label) }
-                if (schedulingResult != null) item {
-                    val status = when (schedulingResult) {
-                        is ReminderSchedulingResult.Scheduled -> R.string.reminder_scheduled
-                        ReminderSchedulingResult.Failed -> R.string.reminder_scheduling_failed
-                        ReminderSchedulingResult.Cancelled -> R.string.reminder_draft_cancelled
+                if (pendingDraft != null) {
+                    item {
+                        ReminderDraftBanner(pendingDraft, label)
+                        OutlinedButton(review, Modifier.heightIn(min = 48.dp)) {
+                            Text(label(R.string.review_ai_proposal))
+                        }
                     }
-                    Text(label(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodyLarge)
+                }
+                if (schedulingResult != null) {
+                    item {
+                        val status = when (schedulingResult) {
+                            is ReminderSchedulingResult.Scheduled -> R.string.reminder_scheduled
+                            ReminderSchedulingResult.Failed -> R.string.reminder_scheduling_failed
+                            ReminderSchedulingResult.Cancelled -> R.string.reminder_draft_cancelled
+                        }
+                        Text(label(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
             Status(model, label)

@@ -41,7 +41,7 @@ class SupabaseAuthenticator:
             raise unauthorized() from None
 
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(12):
                 response = await self.client.get(
                     f"{self.settings.auth_url}/user",
                     headers={"apikey": self.settings.supabase_publishable_key.get_secret_value(),

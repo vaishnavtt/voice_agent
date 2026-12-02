@@ -57,6 +57,7 @@ internal suspend fun verifyCompanion(context: Context): String = withContext(Dis
     var offline = false
     val backend = object : CompanionBackend by api {
         override suspend fun signIn(email: String, password: String) = testToken
+        override suspend fun signOut(token: String) = Unit
         override suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): ConversationReply {
             if (offline) throw ApiFailure(Failure.OFFLINE)
             sent.add(id to source)
@@ -232,6 +233,7 @@ private suspend fun verifyReminderDecodeAndMultimodalHandoff(
         val sources = mutableListOf<InputSource>()
         val backend = object : CompanionBackend by api {
             override suspend fun signIn(email: String, password: String) = testToken
+            override suspend fun signOut(token: String) = Unit
             override suspend fun transcribe(token: String, wav: ByteArray, locale: String) = voiceUtterance
             override suspend fun send(
                 token: String,
@@ -305,13 +307,21 @@ private suspend fun verifyReminderDecodeAndMultimodalHandoff(
                 check(model.validateReminderDraftForConfirmation(v2) == HandoffOutcome.Accepted(v2))
                 check(model.reportReminderSchedulingResult(v2, ReminderSchedulingResult.Failed))
                 check(model.pendingReminderDraft == v2)
-                val result = ReminderSchedulingResult.Scheduled("fixture-receipt")
-                check(model.reportReminderSchedulingResult(v2, result))
+                val scheduled = model.confirmHealthcareDraft(v2)
+                check(scheduled.isScheduled && scheduled.triggerAtMillis != null) {
+                    "Room/AlarmManager result: ${scheduled.status}; grant notification and exact alarm permissions"
+                }
+                val receipt = api.confirmReminder(testToken, v2.draftId, v2.version, v2.conversationId)
+                val result = ReminderSchedulingResult.Scheduled(receipt.id)
                 check(model.pendingReminderDraft == null && model.reminderSchedulingResult == result)
                 check(!model.reportReminderSchedulingResult(v2, result))
+                val dao = org.eldercompanion.app.healthcare.HealthcareDatabase.getInstance(context).healthcareDao()
+                val saved = checkNotNull(dao.getReminderForOwner(receipt.id, receipt.ownerId))
+                check(saved.medicineName == expectedMedicine && saved.reminderTime == "21:00")
+                check(dao.getReminderForOwner(receipt.id, UUID.randomUUID().toString()) == null)
             } else {
-                check(model.reportReminderSchedulingResult(v1, ReminderSchedulingResult.Cancelled))
-                check(model.pendingReminderDraft == null)
+                model.cancelHealthcareDraft(v1)
+                check(model.pendingReminderDraft == null && model.reminderSchedulingResult == ReminderSchedulingResult.Cancelled)
             }
             model.signOut()
             check(model.pendingReminderDraft == null && model.reminderSchedulingResult == null)

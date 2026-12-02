@@ -9,6 +9,7 @@ import wave
 
 import httpx
 
+from app.care.store import InMemoryCareStore
 from app.config import Settings
 from app.main import create_app
 from app.schemas import SpeechTiming, SynthesisResult, Viseme
@@ -120,4 +121,4 @@ app = create_app(Settings(
     gemini_api_key="fixture-key", gemini_model="gemini-fixture",
     supabase_url="https://test.supabase.co", supabase_publishable_key="sb_publishable_fixture",
     azure_speech_key="azure-fixture-key", azure_speech_region="centralindia",
-), transport=httpx.MockTransport(provider))
+), transport=httpx.MockTransport(provider), care_store=InMemoryCareStore())

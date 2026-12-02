@@ -1,4 +1,6 @@
 import asyncio
+from base64 import urlsafe_b64decode
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 from uuid import UUID, uuid4
@@ -8,11 +10,82 @@ import httpx
 import pytest
 
 from app.conversation import ActionDraftStore, ConversationService
+from app.care.store import InMemoryCareStore
+from app.config import Settings
 from app.errors import ApiError
 from app.main import create_app
 from app.providers import Turn
 from app.schemas import ConversationResult, Locale, MessageInput, ReminderDraftPayload
 from test_api import CONFIG, OTHER_OWNER, OWNER, reply, token
+
+
+def test_shared_conversation_confirmation_and_cancellation():
+    async def provider(request):
+        if request.url.host == "test.supabase.co":
+            claims = request.headers["authorization"].split(".")[1]
+            owner = json.loads(urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["sub"]
+            return httpx.Response(200, json={"id": owner})
+        text = json.loads(request.content)["contents"][-1]["parts"][0]["text"]
+        if text == "Remind me to take my medicine daily at 8 PM.":
+            return gemini_reply("What is the name of your medicine?")
+        return gemini_reply("Review your draft.", {
+            "type": "create_reminder", "medicine_name": "Demo Medicine A", "local_time": "20:00",
+            "timezone": "Asia/Kolkata", "recurrence": "daily", "scheduled_date": None, "instruction": None,
+        })
+
+    app = create_app(Settings(_env_file=None, **CONFIG), transport=httpx.MockTransport(provider),
+                     care_store=InMemoryCareStore())
+    owner = {"Authorization": token()}
+    other = {"Authorization": token(OTHER_OWNER)}
+    clock = datetime.now(timezone.utc)
+    with TestClient(app) as client:
+        app.state.action_drafts._clock = lambda: clock
+
+        def make_proposal():
+            cid = uuid4()
+            first = send_turn(client, cid, text="Remind me to take my medicine daily at 8 PM.", source="voice")
+            assert first.status_code == 200 and first.json()["action"] is None
+            second = send_turn(client, cid, text="Demo Medicine A", source="handwriting")
+            assert second.status_code == 200, second.text
+            action = second.json()["action"]
+            path = f"/v1/action-drafts/{action['draft_id']}"
+            return path, {"version": action["version"], "confirmed": True, "conversation_id": str(cid)}
+
+        path, body = make_proposal()
+        assert client.get("/v1/care/reminders", headers=owner).json() == []
+        assert client.post(path + "/confirm", json=body).status_code == 401
+        for value in (False, 1, "true"):
+            missing_consent = client.post(path + "/confirm", headers=owner, json={**body, "confirmed": value})
+            assert missing_consent.status_code == 422
+        assert client.post(path + "/confirm", headers=other, json=body).status_code == 403
+        for patch in ({"conversation_id": str(uuid4())}, {"version": 2}):
+            stale = client.post(path + "/confirm", headers=owner, json={**body, **patch})
+            assert stale.status_code == 409 and stale.json()["error"]["code"] == "STALE_DRAFT"
+
+        def confirm(_):
+            response = client.post(path + "/confirm", headers=owner, json={**body, "scheduled_locally": True})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        with ThreadPoolExecutor(2) as workers:
+            receipts = list(workers.map(confirm, range(2)))
+        assert {item["status"] for item in receipts} == {"confirmed", "already_confirmed"}
+        assert all(item["scheduled_locally"] is False for item in receipts)
+        rows = client.get("/v1/care/reminders", headers=owner).json()
+        assert len(rows) == 1 and {item["reminder"]["id"] for item in receipts} == {rows[0]["id"]}
+        assert client.get("/v1/care/reminders", headers=other).json() == []
+
+        path, body = make_proposal()
+        cancelled = client.post(path + "/cancel", headers=owner, json={
+            "version": body["version"], "conversation_id": body["conversation_id"],
+        })
+        assert cancelled.status_code == 200
+        assert client.post(path + "/confirm", headers=owner, json=body).status_code == 409
+        path, body = make_proposal()
+        clock += app.state.action_drafts.ttl + timedelta(seconds=1)
+        expired = client.post(path + "/confirm", headers=owner, json=body)
+        assert expired.status_code == 409 and expired.json()["error"]["code"] == "DRAFT_EXPIRED"
+        assert client.get("/v1/care/reminders", headers=owner).json() == rows
 
 
 def gemini_reply(reply_text: str, proposed_action: dict | None = None) -> httpx.Response:
