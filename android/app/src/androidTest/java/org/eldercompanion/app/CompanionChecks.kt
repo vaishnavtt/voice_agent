@@ -18,6 +18,7 @@ import org.eldercompanion.app.companion.DraftRejectionReason
 import org.eldercompanion.app.companion.HandoffOutcome
 import org.eldercompanion.app.companion.ReminderDraftReceiver
 import org.eldercompanion.app.companion.ReminderRecurrence
+import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
 import org.eldercompanion.app.speech.Microphone
 import org.eldercompanion.app.speech.Mouth
@@ -132,6 +133,18 @@ internal suspend fun verifyCompanion(context: Context): String = withContext(Dis
         waitUntil("confirmed handwriting did not join the conversation") { model.activity == ActivityState.IDLE }
         check(sent.map { it.first }.distinct().size == 1 && sent.last().second == InputSource.HANDWRITING)
         check(model.history.last().text == "Fixture context entries: 5")
+
+        model.editDraft("Unsaved fixture text")
+        model.signOut()
+        check(!model.signedIn && model.history.isEmpty() && model.draft.isEmpty() && !model.canReplay)
+        val signedOut = runCatching { model.withAuthenticatedSession { error("Unexpected bearer") } }.exceptionOrNull()
+        check((signedOut as? ApiFailure)?.reason == Failure.SESSION)
+        model.signIn("fixture", "fixture")
+        waitUntil("fixture re-sign-in did not complete") { model.signedIn && !model.busy }
+        model.editDraft("First message of a new session")
+        model.send()
+        waitUntil("fresh fixture conversation did not complete") { model.activity == ActivityState.IDLE }
+        check(sent.last().first != sent.first().first && model.history.last().text == "Fixture context entries: 1")
     } finally {
         model.cancel()
     }
@@ -150,7 +163,7 @@ internal suspend fun verifyCompanion(context: Context): String = withContext(Dis
         }
         "AudioRecord opened and released"
     } else "AudioRecord permission unavailable"
-    "HTTP speech/auth; cross-mode context; reminder proposal handoff (en/ml); playback/viseme and amplitude; silence/pause/cancel; offline/retry; $microphone."
+    "HTTP speech/auth; cross-mode context; reminder handoff and result fixtures (en/ml); session clearing and fresh conversation; playback/viseme and amplitude; silence/pause/cancel; offline/retry; $microphone."
 }
 
 private suspend fun verifyReminderDecodeAndMultimodalHandoff(
@@ -203,7 +216,7 @@ private suspend fun verifyReminderDecodeAndMultimodalHandoff(
     // 2. Multimodal English & Malayalam voice -> handwriting -> healthcare handoff over real HTTP fixture.
     for (locale in listOf("en-IN", "ml-IN")) {
         val voiceUtterance = if (locale == "en-IN") {
-            "Remind me to take my medicine at 8 PM."
+            "Remind me to take my medicine daily at 8 PM."
         } else {
             "രാത്രി 8 മണിക്ക് എന്റെ മരുന്ന് കഴിക്കാൻ ഓർമ്മിപ്പിക്കുക"
         }
@@ -290,7 +303,18 @@ private suspend fun verifyReminderDecodeAndMultimodalHandoff(
                         HandoffOutcome.Rejected(DraftRejectionReason.STALE_VERSION),
                 )
                 check(model.validateReminderDraftForConfirmation(v2) == HandoffOutcome.Accepted(v2))
+                check(model.reportReminderSchedulingResult(v2, ReminderSchedulingResult.Failed))
+                check(model.pendingReminderDraft == v2)
+                val result = ReminderSchedulingResult.Scheduled("fixture-receipt")
+                check(model.reportReminderSchedulingResult(v2, result))
+                check(model.pendingReminderDraft == null && model.reminderSchedulingResult == result)
+                check(!model.reportReminderSchedulingResult(v2, result))
+            } else {
+                check(model.reportReminderSchedulingResult(v1, ReminderSchedulingResult.Cancelled))
+                check(model.pendingReminderDraft == null)
             }
+            model.signOut()
+            check(model.pendingReminderDraft == null && model.reminderSchedulingResult == null)
         } finally {
             model.cancel()
         }

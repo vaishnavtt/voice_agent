@@ -2,6 +2,8 @@
 
 `GET /health` returns 200 and `{"status":"ok"}` after a valid startup. It does not contact providers.
 
+`GET /v1/readiness` requires a valid Supabase bearer token and returns `gemini_configured` and `azure_speech_configured` booleans. It verifies the token with Auth and reports which adapters are configured. Run the provider smoke tests to verify connectivity and usable responses.
+
 `POST /v1/conversations/{id}/messages` accepts a client-generated UUID and a Supabase access token in `Authorization: Bearer ...`. Body example:
 
 ```json
@@ -49,10 +51,12 @@ The backend decodes structured reminder proposals from Gemini and validates them
 }
 ```
 
-The wire fields are unchanged. A daily draft uses `scheduled_date: null`. A one-off or weekly draft requires the user's first occurrence date in `YYYY-MM-DD`. For weekly reminders, that date determines the weekday. The proposal guard checks the user turns for the medicine name and exact time, and for the date and instruction when applicable. A localized clarification returns `action: null` when these checks fail. Time zones use Python's IANA database, with pinned `tzdata` available on Windows.
+The wire fields are unchanged. A daily draft uses `scheduled_date: null`. A one-off or weekly draft requires the user's first occurrence date in `YYYY-MM-DD`. For weekly reminders, that date determines the weekday. The proposal guard checks the user turns for the medicine name, exact time and explicit recurrence, and for the date and instruction when applicable. A localized clarification returns `action: null` when these checks fail. Time zones use Python's IANA database, with pinned `tzdata` available on Windows.
 
 Revising an active unconfirmed reminder draft in the same conversation preserves `draft_id`, increments `version` and starts a fresh 15-minute expiry. Repeating the same payload preserves the existing version and expiry. A proposal reply says the draft is ready for review and scheduling is pending. Conversation turns and speech playback have zero scheduling side effects.
 
 On Android, `CompanionModel` exposes `pendingReminderDraft`, `setReminderDraftReceiver(...)`, `validateReminderDraftForConfirmation(...)` and `consumeReminderDraft(...)`. Confirmation validation requires the exact currently displayed draft, including payload, owner, conversation, version and expiry. A callback observes new versions and `pendingReminderDraft` supplies the current state for late subscribers. Register the callback from the UI lifecycle and use state for clearing pending work on expiry or sign-out. `withAuthenticatedSession` scopes HTTP calls to the account session that started them, including a sign-out and sign-in with the same token.
 
 Member 2 owns the future `POST /v1/action-drafts/{id}/confirm` route. The planned request is `{"version": 1}` under the existing bearer token. The backend uses authenticated identity and the stored payload, and treats server expiry and version as authoritative. `verify_confirmable` and `mark_confirmed` are synchronous single-worker helpers. A call to verify followed by an awaited write is insufficient for duplicate protection. Claim or persist with an atomic ownership/version/status check and stable idempotency key before allowing retries. Keep server confirmation distinct from Android scheduling. Define the exact result contract jointly. The app can report success only after the healthcare module confirms persistence and successful alarm registration for the exact draft and version.
+
+The Member 1 Android receiver is `reportReminderSchedulingResult(draft, result)`. It runs on the UI thread and accepts the exact active draft for the current owner and conversation. Call it before consuming the draft. `Scheduled(receiptId)` uses the actual healthcare receipt or alarm reference after persistence and alarm registration. `Failed` preserves the draft for a possible retry. `Cancelled` ends the active handoff after a confirmed cancellation. Success and cancellation consume the draft and reject duplicate or stale callbacks. The receiver displays the result in the companion without generating it through Gemini. The healthcare adapter and HTTP result schema still need joint integration.

@@ -56,6 +56,15 @@ internal data class ValidatedReminderDraft(
     val reminder: ReminderDetails,
 )
 
+/** Issued by healthcare after the confirmation workflow for this exact draft. */
+internal sealed interface ReminderSchedulingResult {
+    data class Scheduled(val receiptId: String) : ReminderSchedulingResult {
+        init { require(receiptId.isNotBlank()) }
+    }
+    data object Failed : ReminderSchedulingResult
+    data object Cancelled : ReminderSchedulingResult
+}
+
 internal enum class DraftRejectionReason {
     UNAUTHENTICATED,
     USER_MISMATCH,
@@ -345,6 +354,12 @@ internal class ReminderHandoffCoordinator(
             return true
         }
         return false
+    }
+
+    fun acceptSchedulingResult(draft: ValidatedReminderDraft, result: ReminderSchedulingResult): Boolean {
+        if (validateForConfirmation(draft) !is HandoffOutcome.Accepted) return false
+        if (result != ReminderSchedulingResult.Failed) consumeDraft(draft.draftId, draft.version)
+        return true
     }
 }
 

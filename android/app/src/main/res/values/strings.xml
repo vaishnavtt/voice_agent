@@ -59,6 +59,9 @@
     <string name="reminder_draft_title">Reminder draft — confirmation required</string>
     <string name="reminder_draft_summary">%1$s · %2$s · %3$s (v%4$d)</string>
     <string name="reminder_draft_note">Not scheduled yet. Confirm in the Reminders module.</string>
+    <string name="reminder_scheduled">Reminder scheduled.</string>
+    <string name="reminder_scheduling_failed">Scheduling failed. Review the reminder in Reminders.</string>
+    <string name="reminder_draft_cancelled">Reminder draft cancelled.</string>
     <string name="recurrence_daily">Every day</string>
     <string name="recurrence_once">Once</string>
     <string name="recurrence_weekly">Weekly</string>

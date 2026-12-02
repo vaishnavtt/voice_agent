@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModelProvider
 import java.util.Locale
 import org.eldercompanion.app.companion.Avatar
 import org.eldercompanion.app.companion.ReminderRecurrence
+import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
 
 class MainActivity : ComponentActivity() {
@@ -203,10 +204,11 @@ private fun ConversationScreen(
             }
             val scroll = rememberLazyListState()
             val pendingDraft = model.pendingReminderDraft?.takeUnless { keyboardOpen }
-            LaunchedEffect(model.history, pendingDraft) {
-                if (model.history.isNotEmpty()) {
-                    scroll.scrollToItem(if (pendingDraft == null) model.history.lastIndex else model.history.size)
-                }
+            val schedulingResult = model.reminderSchedulingResult
+            LaunchedEffect(model.history, pendingDraft, schedulingResult) {
+                val lastItem = (model.history.size - 1).coerceAtLeast(0) +
+                    (if (pendingDraft != null) 1 else 0) + (if (schedulingResult != null) 1 else 0)
+                if (lastItem > 0 || model.history.isNotEmpty()) scroll.scrollToItem(lastItem)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -223,6 +225,15 @@ private fun ConversationScreen(
                     }
                 }
                 if (pendingDraft != null) item { ReminderDraftBanner(pendingDraft, label) }
+                if (schedulingResult != null) item {
+                    val status = when (schedulingResult) {
+                        is ReminderSchedulingResult.Scheduled -> R.string.reminder_scheduled
+                        ReminderSchedulingResult.Failed -> R.string.reminder_scheduling_failed
+                        ReminderSchedulingResult.Cancelled -> R.string.reminder_draft_cancelled
+                    }
+                    Text(label(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyLarge)
+                }
             }
             Status(model, label)
             if (!model.busy) {

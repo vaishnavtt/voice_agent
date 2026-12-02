@@ -41,6 +41,31 @@ class ReminderHandoffTest {
         ),
     )
 
+    @Test fun appliesSchedulingResultsOnlyToTheCurrentDraft() {
+        val coordinator = ReminderHandoffCoordinator(clockMillis = { 1_000_000L })
+        coordinator.bindSession(userId, conversationId)
+        fun submit(version: Int): ValidatedReminderDraft {
+            return (coordinator.submitProposal(proposal(version), userId, conversationId, "en-IN")
+                as HandoffOutcome.Accepted).draft
+        }
+        val first = submit(1)
+        val updated = submit(2)
+        val success = ReminderSchedulingResult.Scheduled("fixture-alarm-1")
+        assertFalse(coordinator.acceptSchedulingResult(first, success))
+        assertFalse(coordinator.acceptSchedulingResult(updated.copy(ownerUserId = otherUserId), success))
+        assertTrue(coordinator.acceptSchedulingResult(updated, ReminderSchedulingResult.Failed))
+        assertEquals(updated, coordinator.currentDraft)
+        assertTrue(coordinator.acceptSchedulingResult(updated, success))
+        assertNull(coordinator.currentDraft)
+        assertFalse(coordinator.acceptSchedulingResult(updated, success))
+
+        val last = submit(3)
+        assertTrue(coordinator.acceptSchedulingResult(last, ReminderSchedulingResult.Cancelled))
+        assertNull(coordinator.currentDraft)
+        coordinator.clearSession()
+        assertFalse(coordinator.acceptSchedulingResult(last, success))
+    }
+
     @Test fun parsesValidEnglishAndMalayalamReminderProposals() {
         val en = ReminderProposalValidator.parseAndValidate(
             type = "create_reminder",

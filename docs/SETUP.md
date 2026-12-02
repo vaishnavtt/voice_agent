@@ -38,6 +38,16 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 
 The smoke prompts for the test user credentials and checks live sign-in, an English turn, and a Malayalam follow-up recalling a random fictional code. It prints status and request IDs. Check fluency with a Malayalam speaker.
 
+The extended smoke checks authenticated readiness and structured reminders or speech separately. Run from `backend/` with a confirmed test account and consented 16 kHz, mono, 16-bit PCM WAVs.
+
+```powershell
+..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers models
+..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers conversation
+..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers speech ..\provider-fixtures\en-IN.wav ..\provider-fixtures\ml-IN.wav
+```
+
+The `models` command reads the key locally without a model selection or a running backend. Select an available text generation model with structured-output support and verify its free-tier entitlement in your project. The `conversation` and `speech` commands require the normal server on loopback and prompt privately for the confirmed account. They print status and timing counts. Handwriting/voice labels in the conversation probe exercise shared backend context. Use the [physical-device guide](MEMBER_2_VOICE_TEST_GUIDE.md) for the real microphone and handwriting input paths.
+
 ## Android on Windows
 
 Install JDK 17 and either Android Studio or the SDK command-line tools. Open `android/` in Android Studio and install Android SDK Platform 35, Build-Tools 35.0.0 and Platform-Tools from SDK Manager. With CLI tools, run `sdkmanager --licenses` interactively and then `sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"`. Set `JAVA_HOME` and `ANDROID_HOME` to your installation directories in the current shell. In Android Studio, set the Gradle JDK to a JDK 17 installation. If Studio creates `android/local.properties`, keep it local.
@@ -83,7 +93,7 @@ Look for the explicit PASS line. A backend process with synthetic configuration 
 
 ### Gemini
 
-Load the key into the current PowerShell environment privately. Never paste it into a command, log or issue. Check your project's free entitlement for the chosen model before calling it.
+Create the key on the [Google AI Studio API Keys page](https://aistudio.google.com/apikey) and put it privately in ignored `backend/.env` as `GEMINI_API_KEY`. Keep billing disabled. List models with the command above or load the key into the current PowerShell environment privately for the following check. Never paste it into a command, log or issue. Check your project's free entitlement for the chosen model before calling it.
 
 ```powershell
 $r = Invoke-RestMethod 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000' -Headers @{'x-goog-api-key'=$env:GEMINI_API_KEY}
@@ -94,7 +104,7 @@ Use the bare model identifier in `GEMINI_MODEL` after confirming structured outp
 
 ### Azure Speech recognition and synthesis
 
-To enable the backend endpoints, install the updated dependencies from the repository root with `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt`. In your existing Azure Speech resource, open **Keys and Endpoint**. Put one resource key in `AZURE_SPEECH_KEY` and its location identifier (for example, `centralindia`) in `AZURE_SPEECH_REGION` in the ignored `backend/.env`. Restart the backend with the usual Gemini and Supabase configuration. Both Azure fields can stay empty for a typed-only backend. The default voices are `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`. Override them with `AZURE_TTS_VOICE_ML` and `AZURE_TTS_VOICE_EN` if needed.
+To enable the backend endpoints, install the updated dependencies from the repository root with `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt`. Use your existing [Azure Speech resource](https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices) or choose the Free F0 tier when available. Stop if only paid tiers are offered. Open **Keys and Endpoint**. Put one resource key in `AZURE_SPEECH_KEY` and its location identifier (for example, `centralindia`) in `AZURE_SPEECH_REGION` in the ignored `backend/.env`. Restart the backend with the usual Gemini and Supabase configuration. Both Azure fields can stay empty for a typed-only backend. The default voices are `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`. Override them with `AZURE_TTS_VOICE_ML` and `AZURE_TTS_VOICE_EN` if needed.
 
 With the backend running, use a current Supabase test-user access token and the existing synthetic WAV fixtures to smoke-test both locales from the repository root in PowerShell 7:
 

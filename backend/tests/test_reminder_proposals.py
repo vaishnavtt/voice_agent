@@ -320,7 +320,7 @@ def test_draft_versioning_owner_isolation_and_stale_rejection(reminder_service):
         }),
     ])
 
-    first = send_turn(client, cid, text="Remind me to take Demo Medicine A daily at 8 PM")
+    first = send_turn(client, cid, text="Remind me to take Demo Medicine A once daily at 8 PM")
     assert first.status_code == 200
     first_action = first.json()["action"]
     draft_id = UUID(first_action["draft_id"])
@@ -384,6 +384,9 @@ def test_draft_expiry_and_new_draft_after_confirmation():
     ("Remind me to take my medicine at 8 PM daily", {}, "exact name"),
     ("Remind me to take Demo Medicine A at 8 daily", {}, "What time"),
     ("Remind me to take Demo Medicine A at 8 AM daily", {}, "What time"),
+    ("Remind me to take Demo Medicine A at 8 PM", {}, "daily, or weekly"),
+    ("Remind me to take Demo Medicine A at 8 PM every other day", {}, "daily, or weekly"),
+    ("Remind me to take Demo Medicine A once at 8 PM", {}, "daily, or weekly"),
     ("Remind me to take Demo Medicine A at 8 PM weekly", {"recurrence": "weekly"}, "What date"),
     ("Remind me to take Demo Medicine A at 8 PM daily", {"instruction": "Take two pills"}, "What instruction"),
     ("Once at 8 PM for Demo Medicine A on 2099-12-04", {

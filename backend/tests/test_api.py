@@ -88,6 +88,16 @@ def test_health(service):
     assert not upstream.auth and not upstream.calls
 
 
+def test_readiness_requires_auth_and_reports_wiring_only(service):
+    client, upstream = service
+    assert client.get("/v1/readiness").status_code == 401
+    response = client.get("/v1/readiness", headers={"Authorization": token()})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"gemini_configured": True, "azure_speech_configured": False}
+    assert len(upstream.auth) == 1 and not upstream.calls
+
+
 @pytest.mark.parametrize("field,value", [
     ("gemini_api_key", ""), ("gemini_model", "../bad"), ("supabase_url", "http://test.supabase.co"),
     ("supabase_url", "https://example.com/path"), ("supabase_publishable_key", "sb_secret_example"),

@@ -1,6 +1,6 @@
 # Member 1 status
 
-**PARTIAL.** The full-body companion, Android voice pipeline and bilingual reminder proposal handoff are implemented. Live provider and physical-phone acceptance are blocked. GitHub's published healthcare branch is at the Phase 1 baseline, so confirmation, persistence and scheduling have no published implementation to integrate.
+**PARTIAL.** The companion and its phone test package are ready for provider and device acceptance. Live Supabase password sign-in, identity lookup, backend bearer authentication and test-session logout passed. Gemini, Azure, live Android account acceptance and physical-phone voice tests remain pending. The currently published healthcare branch has no Phase 2 delta to integrate.
 
 ## Implemented features
 
@@ -20,6 +20,8 @@
   - `Api.send` returns `ConversationReply(replyText, action)` and strictly validates every field of `action` (`type == "create_reminder"`, `draft_id` UUID, exact int `version >= 1`, `requires_confirmation == true`, ISO-8601 `expires_at`, and `reminder` payload), throwing `ApiFailure(Failure.SERVICE)` on malformed or unsupported payloads.
   - Android uses the session JWT subject for local binding. FastAPI verifies identity independently. The coordinator rejects duplicate handoffs and requires the exact active, unexpired proposal for confirmation. The model clears expired drafts while idle and ignores old account-session results.
   - `ConversationScreen` displays a read-only `ReminderDraftBanner` when `pendingReminderDraft != null` (clearly labeled as unscheduled until confirmed in Member 2's Reminders module).
+  - `reportReminderSchedulingResult(draft, result)` accepts only the current exact draft in the current session. Verified success and cancellation consume it. Failure keeps the draft available for retry. The localized status comes from the healthcare adapter, which still needs wiring. No cloud model or conversation turn can invoke this receiver.
+  - The backend asks for an explicit supported recurrence when Gemini proposes an assumed or conflicting recurrence.
 
 ## Actual action response schema
 
@@ -121,26 +123,27 @@ Use case: stylized-concept. Original full-body rig-ready character for a friendl
 
 The backend and emulator probes used controlled provider fixtures. The local HTTP exchange, APK installation and emulator rendering/playback were real.
 
-- **Backend** — `..\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` from `backend/` passed **75 tests**. `pip check` passed.
-- **Android** — `gradlew.bat --offline --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed. **10 JVM tests passed** with 0 failures or skips. Lint reported no issues. Both APKs passed `apksigner verify --verbose` using APK Signature Scheme v2. Debug app SHA-256 is `6529c15e1b7101941fb3b08a2eb1f6bd960add532c0cdac66e9cc40ce3abefa0`.
+- **Backend** — `..\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` from `backend/` passed **79 tests**. `compileall` and `pip check` passed.
+- **Android** — `gradlew.bat --offline --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` passed. **11 JVM tests passed**. Lint reported no issues. Both APKs passed `apksigner verify --verbose` using APK Signature Scheme v2 and installed on the regression emulator. Debug app SHA-256 is `b5b4b8c237884336e568341b6c1c49649a99ad231c2dbd994e29899a99976c62`. No private provider credential patterns were found in either APK.
 - **Android 14 / API 34 emulator instrumentation (`elder-phase1-api34`, `companion_runtime_fixture.py` over `adb reverse tcp:8000 tcp:8000`):**
   - Default `TransportSmoke`: **PASS** (`Android reached FastAPI and invalid access was rejected.`).
-  - `-e mode companion`: **PASS** (`HTTP speech/auth; cross-mode context; reminder proposal handoff (en/ml); playback/viseme and amplitude; silence/pause/cancel; offline/retry; AudioRecord opened and released.`) — verified invalid JSON action rejection, English and Malayalam voice -> handwriting -> reminder proposal handoff, `v2` revision + stale `v1` rejection, speech playback, mouth animation, pause/cancel, offline retry, and `AudioRecord`.
+  - `-e mode companion`: **PASS**. Over fixture HTTP, verified bilingual cross-mode handoff, stale and duplicate result rejection, success/failure/cancelled callbacks, speech and mouth timing, and offline retry. The model cleared auth, draft, history and replay state on logout. A fixture sign-in started a fresh conversation ID with no prior context.
   - `-e mode arrival`: **PASS** (`Captured entrance, greeting, activity states and AudioTrack-driven speaking frames. Idle and reduced motion passed.`).
   - Both APKs installed on a fresh emulator userdata image. The previous instance had an app signed with a different debug key and was preserved. `MainActivity` cold-launch activity start reported 2510 ms.
   - UI Automator reached Malayalam sign-in by scrolling at 150% font scale. See [Project completion status](PROJECT_COMPLETION_STATUS.md) for the branch audit and evidence by acceptance scenario.
 
 ## Live provider status
 
-- Checked process, User, and Machine environment variables and `backend/.env` presence without printing values:
-  - `GEMINI_API_KEY`: not set
-  - `GEMINI_MODEL`: not set
-  - `AZURE_SPEECH_KEY`: not set
-  - `AZURE_SPEECH_REGION`: not set
-  - `SUPABASE_URL`: not set
-  - `SUPABASE_PUBLISHABLE_KEY`: not set
-  - `backend/.env`: does not exist
-- Live Gemini structured-output prompt adherence, live Malayalam/English fluency, live Azure STT/TTS/viseme responses, live Supabase Auth token issuance/verification, and physical-device / TalkBack acceptance remain **BLOCKED** pending credentials and a confirmed test account.
+- **Live Supabase sign-in and identity.** The confirmed development account signed in with email/password (HTTP 200). The live Auth `/user` response (HTTP 200) matched the confirmed account and the JWT subject. The bearer session had a valid session ID, expected issuer, audience and role, and a future expiry.
+- **Backend authentication.** The auth-only FastAPI probe used the real Supabase Auth service and returned HTTP 200 on `/health`. A valid bearer passed authentication at the protected synthesis route and reached the Azure configuration gate. FastAPI returned HTTP 401 for missing, malformed, synthetic expired-claim and invalid-signature tokens. Live Auth rejected the invalid signature with HTTP 403. The expired-claim test exercised the local expiry check without waiting for a live session to expire.
+- **Logout and test scope.** Live Supabase logout for the probe's session returned HTTP 204. Its refresh token was then rejected with HTTP 400. The probe supplied test-only Gemini settings in memory and limited its upstream to Supabase Auth. Standard startup still requires `GEMINI_API_KEY` and `GEMINI_MODEL`. The focused automated auth/configuration suite passed **19 tests** with mocked upstreams where applicable.
+- **Android.** The configured debug APK installed and opened its sign-in form on Android 14. Live sign-in and local logout in the app require a separate private credential entry. The app's Sign out clears its in-memory session. The separate probe verified revocation of its own Supabase refresh token.
+- **Local configuration.** The project URL and publishable key live in ignored `backend/.env`. The tracked example stayed blank. Both Android Gradle values matched the backend configuration. Git checks found neither value in the tracked index.
+- **Remaining credentials.** Gemini needs `GEMINI_API_KEY` and `GEMINI_MODEL`. Azure needs `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`. Firebase still needs its project and authorized server/device test setup for the caregiver flow.
+
+Live Gemini requests and live Azure English/Malayalam transcription, synthesis or voice-specific visemes have not been exercised. The fixture path tested English visemes and Malayalam amplitude, and the application selects the method from metadata on each actual response. For both configured voices the live choice remains unverified. [Member 2 phone test guide](MEMBER_2_VOICE_TEST_GUIDE.md)
+
+On this workspace, dot-source `. ./.tooling/configure-android-supabase.ps1` from the repository root before running Gradle in PowerShell. The ignored helper reads the two public values from `backend/.env`. To repeat the Supabase test, run `.\.venv\Scripts\python.exe .tooling/verify-live-supabase.py --sign-in` interactively from the repository root. It prompts privately for the password and verifies Supabase sign-in and backend token validation before Gemini is configured. Use [SETUP.md](SETUP.md) for the full conversation smoke.
 
 ## Known limitations
 

@@ -36,7 +36,7 @@ def provider(request: httpx.Request) -> httpx.Response:
     last_text = contents[-1]["parts"][0]["text"]
     count = len(contents)
     body: dict = {"reply_text": f"Fixture context entries: {count}", "proposed_action": None}
-    if last_text == "Remind me to take my medicine at 8 PM.":
+    if last_text == "Remind me to take my medicine daily at 8 PM.":
         body = {"reply_text": "Fixture reminder prompt: What is the name of your medicine?", "proposed_action": None}
     elif count == 3 and last_text == "Demo Medicine A":
         body = {

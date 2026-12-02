@@ -19,6 +19,12 @@ _SPOKEN_TIME = re.compile(
     r"|(?P<clock>\d{1,2}:\d{2})\s*(?P<clock_period>am\b|pm\b)?"
     r"|(?P<hour_only>\d{1,2})\s*(?P<hour_period>am\b|pm\b|മണിക്ക്))(?![\d:])"
 )
+_RECURRENCES = {
+    "daily": re.compile(r"\b(?:daily|every day|each day|once (?:a|per) day)\b|എല്ലാ ദിവസവും|ദിവസേന"),
+    "once": re.compile(r"\b(?:one[- ]time|once)(?! (?:a|per|every|daily|weekly)\b)\b|ഒറ്റത്തവണ|ഒരു തവണ"),
+    "weekly": re.compile(r"\b(?:weekly|every week|each week|once (?:a|per) week)\b|എല്ലാ ആഴ്ചയും|ആഴ്ചതോറും"),
+    "unsupported": re.compile(r"\b(?:hourly|monthly|yearly|every (?:hour|month|year|other day))\b|മാസംതോറും|മണിക്കൂറിൽ"),
+}
 
 
 def _user_text(text: str) -> str:
@@ -60,6 +66,17 @@ def _proposal_reply(
         return False, (
             "ഓർമ്മപ്പെടുത്തേണ്ട സമയം വ്യക്തമാക്കാമോ? ഉദാഹരണം: രാവിലെ 8 മണി അല്ലെങ്കിൽ 20:00."
             if malayalam else "What time should I use? For example, 8 AM or 20:00."
+        )
+    for turn in reversed(user_turns):
+        recurrences = {kind for kind, pattern in _RECURRENCES.items() if pattern.search(turn)}
+        if recurrences:
+            break
+    else:
+        recurrences = set()
+    if recurrences != {payload.recurrence}:
+        return False, (
+            "ഒറ്റത്തവണയോ ദിവസേനയോ ആഴ്ചതോറുമോ ഓർമ്മിപ്പിക്കണോ?"
+            if malayalam else "Should I remind you once, daily, or weekly?"
         )
     if payload.recurrence != "daily" and (
         payload.scheduled_date is None or not any(

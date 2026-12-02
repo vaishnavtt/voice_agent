@@ -122,6 +122,8 @@ class GeminiProvider:
             "set proposed_action to null and ask a short clarifying question in reply_text. "
             "When proposed_action is populated, summarize the medicine name, time, and recurrence clearly in reply_text "
             "and ask the user to review and confirm the reminder draft. "
+            "If the user wants to cancel a reminder or draft, set proposed_action to null and direct them to "
+            "the Reminders module. Do not claim the cancellation has been carried out. "
             "Do not re-emit proposed_action on subsequent ordinary turns unless the user asks to create or revise a reminder."
         )
 

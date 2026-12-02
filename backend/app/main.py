@@ -157,6 +157,11 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/v1/readiness")
+    async def readiness(request: Request) -> dict[str, bool]:
+        await authenticated_user(request)
+        return {"gemini_configured": True, "azure_speech_configured": request.app.state.speech is not None}
+
     @app.post("/v1/conversations/{conversation_id}/messages", response_model=MessageResponse)
     async def send_message(conversation_id: UUID, message: MessageInput, request: Request):
         user = await authenticated_user(request)

@@ -11,11 +11,11 @@ Audit date: 2026-12-02. Evidence covers the Member 1 workspace and the source ac
 
 ## 2. Member 2 implementation progress
 
-The GitHub branch `feature/healthcare` resolved to `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`, the same commit as `main`. Inspected an isolated `git archive` snapshot rather than changing branches. This audit cannot see any unpublished work.
+The private GitHub branch `feature/healthcare` resolved to `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`, the same commit as `main`. Rechecked the live ref and confirmed there was no new tree to audit beyond the isolated Phase 1 snapshot. Member 2 reports completed work and initial phone tests. That source and device evidence are unavailable on the published branch.
 
 | Responsibility | Evidence on the published branch |
 | --- | --- |
-| Supabase Auth | Phase 1 password sign-in, backend bearer verification and public Gradle configuration exist. Negative and mocked authorization tests pass. Live project and test users are unavailable. |
+| Supabase Auth | Phase 1 password sign-in, backend bearer verification and public Gradle configuration exist. The shared project's confirmed development account was verified on Member 1. The audited healthcare branch has no separate caregiver sign-in flow. |
 | PostgreSQL | No application migrations, reminder repository, care-link tables or RLS policies. |
 | Reminder entry and confirmation | Disabled Reminders navigation. No confirmation API, explicit review screen, persistence or scheduling. |
 | Room and Android alarms | No Room dependency/database, AlarmManager workflow, notification channels/actions, reboot or reschedule logic. Taken, Snooze and Skip are absent. |
@@ -30,8 +30,8 @@ The GitHub branch `feature/healthcare` resolved to `c4e3f8014de6f489a57bcd9bcbd9
 | Boundary | Compatibility and action needed |
 | --- | --- |
 | Identity and Supabase | Both branch snapshots use the same public Gradle settings and bearer convention. Reuse Member 1's lifecycle-scoped `withAuthenticatedSession`; keep backend token verification and owner-scoped data access authoritative. |
-| Routes and models | Member 1 adds transcription, synthesis and structured `action`, plus `voice` and `handwriting` sources. Baseline typed route is shared. Retain Member 1's Pydantic and Android response models. There is no healthcare confirmation response yet. |
-| Reminder handoff | `pendingReminderDraft` supplies current state. `setReminderDraftReceiver` observes proposals. `validateReminderDraftForConfirmation` checks the exact active draft. `consumeReminderDraft` retires the matching ID/version after successful scheduling or explicit dismissal. Backend owns the UUID and expiry. |
+| Routes and models | Member 1 adds transcription, synthesis and structured `action`, plus `voice` and `handwriting` sources. Baseline typed route is shared. Retain Member 1's Pydantic and Android response models. There is no published healthcare confirmation response yet. |
+| Reminder handoff | `pendingReminderDraft` supplies current state. `setReminderDraftReceiver` observes proposals. The coordinator checks exact draft/session identity. The new `reportReminderSchedulingResult` displays real healthcare receipt, failure or cancellation status after integration. Success and cancellation consume the draft. Backend owns the UUID and expiry. |
 | Handwriting | Pass an accepted candidate to `prepareConfirmedInput(text, InputSource.HANDWRITING, locale)`. The user still taps Send. Both inputs use the current session and conversation UUID. |
 | Navigation and localization | Wire the existing Write, Reminders and Help slots in `MainActivity.kt`. Keep bilingual resources and a single shared conversation model instance. |
 | Build and permissions | Member 1 has microphone permission and current Compose/SDK settings. Member 2 must coordinate Room/ML Kit dependencies and alarm/notification permissions and receivers. Use native dialer intent with user action. |
@@ -39,13 +39,13 @@ The GitHub branch `feature/healthcare` resolved to `c4e3f8014de6f489a57bcd9bcbd9
 
 ## 4. Live provider verification
 
-**BLOCKED.** Presence-only checks found no `backend/.env` or usable values for `GEMINI_API_KEY`, `GEMINI_MODEL`, `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`, `SUPABASE_URL` or `SUPABASE_PUBLISHABLE_KEY`. No confirmed Supabase test account or test bearer was available. No cloud request was attempted.
+**Supabase Auth verified for the development account.** Password sign-in and the live Auth identity lookup returned HTTP 200. The confirmed email, user ID and session subject matched. The auth-only FastAPI probe accepted the valid bearer on the protected synthesis route, which then reported that Azure was unconfigured. Missing, malformed, synthetic expired-claim and invalid-signature tokens returned HTTP 401 from FastAPI. Live Auth rejected the bad signature with HTTP 403. Supabase logout for the probe's session returned HTTP 204 and a refresh attempt returned HTTP 400.
 
-Copy `backend/.env.example` to ignored `backend/.env`, enter those six values locally, and configure a confirmed email/password development account in the same Supabase project. A privileged Supabase key is unnecessary for this path. Use the commands in [SETUP.md](SETUP.md) to run FastAPI, the authenticated English/Malayalam Gemini context smoke, the Azure speech probes and an Android build with only public project settings. Exercise ordinary and reminder turns, check invalid-token rejection and identity, run STT and TTS for each locale, and record WAV validity, word timing and viseme counts for `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`. Usable live visemes and bilingual speech quality are unknown for both voices.
+**Gemini and Azure blocked.** The ignored `backend/.env` holds the Supabase URL and publishable key. Standard backend startup still requires `GEMINI_API_KEY` and `GEMINI_MODEL`. Azure needs `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`. Use the confirmed test account and follow [SETUP.md](SETUP.md) for live bilingual conversation and speech checks. Usable live visemes and bilingual speech quality are unknown for `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`.
 
 ## 5. Physical-device acceptance
 
-No physical Android device was available. Phone microphone/playback quality, visual synchronization, font scaling, TalkBack, model downloads, alarm delivery through lock/reboot, and second-device FCM/acknowledgement require physical-device acceptance. Use fictional reminders and consenting test accounts. Check the Help intent without placing a call.
+No physical Android device was available for this checkout. The signed debug APK, checksum, USB/private HTTPS procedure and bilingual acceptance checklist are in the [Member 2 phone test guide](MEMBER_2_VOICE_TEST_GUIDE.md). Phone microphone/playback quality, visual synchronization, TalkBack, model downloads, alarm lifecycle and second-device FCM/acknowledgement require device evidence.
 
 ## 6. Overall project readiness
 
@@ -55,7 +55,11 @@ Rubric: **VERIFIED** means the requirement passed the stated acceptance check. *
 
 Implementation coverage counts VERIFIED and IMPLEMENTED BUT UNVERIFIED. Verified acceptance counts only VERIFIED. Each of the 22 evidence rows below has equal weight. Partial and blocked rows earn no credit. The denominators include required device, provider and handoff demonstrations as well as feature groups. These are checklist coverage figures for the published workspace, with no inference about unpublished code.
 
-**Implementation coverage: 7/22 (32%). Verified acceptance: 5/22 (23%).**
+**Implementation coverage: 7/22 (32%). Verified acceptance: 5/22 (23%).** The live Supabase checks add evidence to rows 12 and 21. Neither row's full acceptance criteria were met.
+
+- **Member 1 readiness.** The companion software and phone test package are ready for acceptance. Of the eight companion-owned rubric rows (1, 2, 3, 6, 7, 8, 16 and 21), **7/8 implemented** and **5/8 verified** under the existing criteria. Row 21 still waits for live Gemini and Azure. Android live account acceptance is also outstanding.
+- **Member 2 published readiness.** Phase 1 baseline only. Current source and physical-device evidence are required to update the care-related rows.
+- **Cross-member readiness.** Input and result boundaries are available and tested with fixtures. Verified joint confirmation, scheduling, handwriting and navigation remain pending.
 
 ## 7. Mandatory requirements
 
@@ -72,7 +76,7 @@ Implementation coverage counts VERIFIED and IMPLEMENTED BUT UNVERIFIED. Verified
 | 9 | Explicit exact-version confirmation, atomic retries, Room record and scheduling result | PARTIAL |
 | 10 | Medicine notifications and offline access, Taken/Snooze/Skip, lock/reboot/edit/cancel paths | NOT IMPLEMENTED |
 | 11 | Confirmed and scheduled appointment reminders | NOT IMPLEMENTED |
-| 12 | Separately authenticated elder and caregiver modes. Phase 1 session code exists. | PARTIAL |
+| 12 | Separately authenticated elder and caregiver modes. Live development-account sign-in and session verification passed. Caregiver mode is pending. | PARTIAL |
 | 13 | Care links, RLS, revocation and access control on care records | NOT IMPLEMENTED |
 | 14 | SOS, duplicate protection, second-device delivery and authenticated human acknowledgement | NOT IMPLEMENTED |
 | 15 | Trusted contacts and correct number in native emergency dialer | NOT IMPLEMENTED |
@@ -81,7 +85,7 @@ Implementation coverage counts VERIFIED and IMPLEMENTED BUT UNVERIFIED. Verified
 | 18 | Sensitive-data lifecycle across all modules. Transient speech and routine secret handling exist; care caches and notification previews are pending. | PARTIAL |
 | 19 | Real target Android build installation and device smoke | BLOCKED |
 | 20 | Large-text, touch targets, muted/reduced motion and TalkBack across all core tasks. Companion has local coverage; complete phone workflow is pending. | PARTIAL |
-| 21 | Live Gemini/Azure/Supabase evidence, bilingual quality and voice-specific timings | BLOCKED |
+| 21 | Live Gemini/Azure/Supabase evidence, bilingual quality and voice-specific timings. Live Supabase sign-in, valid and invalid bearer checks, and test-session logout passed. Gemini and Azure remain blocked. | BLOCKED |
 | 22 | Full handoff package with source, pinned builds, setup, migrations/RLS and measured live demo evidence | PARTIAL |
 
 ## 8. Optional features excluded from the hackathon scope
@@ -90,9 +94,10 @@ P1/P2 polish and fallback activation remain deferred: picture shortcuts, wake wo
 
 ## 9. Actual test results
 
-- Member 1 backend on Python 3.12: **75 passed**. `pip check` passed. Cloud services were mocked. The suite covers the HTTP API, overlapping turns, provider failures, discussion context and draft safety.
+- Supabase session check: **19 focused pytest cases passed** with mocked upstreams where applicable. Live positive and negative authentication and logout results are in section 4. The configured Android debug build installed and opened the sign-in screen on Android 14. App sign-in and local logout are pending private credential entry on the emulator.
+- Member 1 backend on Python 3.12: **79 passed**. `compileall` and `pip check` passed. Fixtures cover overlapping turns, provider failures, readiness authentication, conversation isolation and draft safety.
 - Published healthcare baseline: **29 passed** in an isolated source snapshot.
-- Android: **10 JVM tests passed**. Debug app and instrumentation APK built, passed v2 signature verification and installed on a fresh Android 14 API 34 emulator. Lint reported no issues. **3/3** runtime probes passed: transport, companion and arrival.
+- Android: **11 JVM tests passed**. Debug app and instrumentation APK built, passed v2 signature verification and installed on an isolated Android 14 API 34 emulator. Lint reported no issues. **3/3** runtime probes passed: transport, companion and arrival. The expanded fixture probe passed local logout and empty state, fresh conversation ID, and trusted scheduling-result receipt checks. Both APKs passed the credential-pattern check.
 - Scenario A (talking companion): fixture speech and authenticated local HTTP round trip passed. The emulator opened and released AudioRecord, played WAV via AudioTrack, drove viseme and amplitude paths, rendered walk/greeting and settled to idle. Live microphone-to-cloud and audible physical playback acceptance are blocked.
 - Scenario B (multimodal reminder): English and Malayalam voice fixtures produced clarification and accepted confirmed handwriting text into the same conversation. A read-only proposal was delivered. Real handwriting recognition, explicit confirmation, save, alarm and notification are pending Member 2's implementation.
 - Scenario C (safety): malformed proposals, unauthenticated requests, cross-owner, expired, stale and replayed draft checks passed in tests. An actual confirmation retry, Room write, alarm registration and no-notification assertion still need healthcare integration.
@@ -101,7 +106,7 @@ P1/P2 polish and fallback activation remain deferred: picture shortcuts, wake wo
 
 ## 10. Git branch and commit status
 
-The audit started clean on `feature/ai-companion` at Antigravity checkpoint `5953e82ef34c5a415a199ef53ef61978fe505796`. The then-published Member 1 commit was `be5aa464f90f4ddb36a89b429d6f43e4101def7d`. Reviewed the 16 changed files in that range. GitHub confirmed `vaishnavtt/voice_agent` is private. The read-only healthcare snapshot and `main` were both at `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`. This document is included in the audited Member 1 commit. The publication check is a separate comparison of the local HEAD and the live GitHub ref.
+This pass started on `feature/ai-companion` at published checkpoint `ce33928c663ef4deb4a87e3c219143bd6536cd5f`, with local auth documentation edits preserved. GitHub confirmed `vaishnavtt/voice_agent` is private. Both `feature/healthcare` and `main` were at `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`. The publication check compares local HEAD with the live Member 1 ref.
 
 ## 11. Final integration requirements
 

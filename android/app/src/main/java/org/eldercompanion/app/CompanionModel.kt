@@ -21,6 +21,7 @@ import org.eldercompanion.app.companion.EntranceSession
 import org.eldercompanion.app.companion.HandoffOutcome
 import org.eldercompanion.app.companion.ReminderDraftReceiver
 import org.eldercompanion.app.companion.ReminderHandoffCoordinator
+import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
 import org.eldercompanion.app.companion.extractJwtSubject
 import org.eldercompanion.app.speech.Microphone
@@ -78,6 +79,8 @@ internal class CompanionModel @JvmOverloads constructor(
         private set
     var lastRejectedDraftReason by mutableStateOf<DraftRejectionReason?>(null)
         private set
+    var reminderSchedulingResult by mutableStateOf<ReminderSchedulingResult?>(null)
+        private set
 
     val busy get() = activity != ActivityState.IDLE && activity != ActivityState.ERROR
     val canRecord get() = signedIn && !busy && draft.isBlank()
@@ -115,6 +118,14 @@ internal class CompanionModel @JvmOverloads constructor(
         val consumed = handoff.consumeDraft(draftId, version)
         if (consumed) publishReminderDraft()
         return consumed
+    }
+
+    /** Call on the UI thread after healthcare has persisted the reminder and registered the alarm. */
+    fun reportReminderSchedulingResult(draft: ValidatedReminderDraft, result: ReminderSchedulingResult): Boolean {
+        if (!handoff.acceptSchedulingResult(draft, result)) return false
+        reminderSchedulingResult = result
+        publishReminderDraft()
+        return true
     }
 
     private fun publishReminderDraft() {
@@ -190,12 +201,15 @@ internal class CompanionModel @JvmOverloads constructor(
             if (handoff.expireCurrentDraftIfNeeded()) publishReminderDraft()
             val action = reply.action
             if (action != null) {
+                val priorResult = reminderSchedulingResult
+                reminderSchedulingResult = null
                 when (val outcome = handoff.submitProposal(action, expectedUserId, targetConversationId, language)) {
                     is HandoffOutcome.Accepted -> {
                         publishReminderDraft()
                         lastRejectedDraftReason = null
                     }
                     is HandoffOutcome.Rejected -> {
+                        reminderSchedulingResult = priorResult
                         lastRejectedDraftReason = outcome.reason
                         when (outcome.reason) {
                             DraftRejectionReason.UNAUTHENTICATED,
@@ -341,6 +355,7 @@ internal class CompanionModel @JvmOverloads constructor(
         handoff.clearSession()
         publishReminderDraft()
         lastRejectedDraftReason = null
+        reminderSchedulingResult = null
         history = emptyList()
         lastReply = null
         retry = null
