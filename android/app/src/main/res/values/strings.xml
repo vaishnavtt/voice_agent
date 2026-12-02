@@ -56,4 +56,10 @@
     <string name="error_playback">Audio stopped. You can replay the reply.</string>
     <string name="error_speech">Speech service is unavailable. You can still type and read replies.</string>
     <string name="skip_entrance">Skip entrance</string>
+    <string name="reminder_draft_title">Reminder draft — confirmation required</string>
+    <string name="reminder_draft_summary">%1$s · %2$s · %3$s (v%4$d)</string>
+    <string name="reminder_draft_note">Not scheduled yet. Confirm in the Reminders module.</string>
+    <string name="recurrence_daily">Every day</string>
+    <string name="recurrence_once">Once</string>
+    <string name="recurrence_weekly">Weekly</string>
 </resources>

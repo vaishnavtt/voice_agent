@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException
 
 from .auth import SupabaseAuthenticator
 from .config import Settings, get_settings
-from .conversation import ConversationService
+from .conversation import ActionDraftStore, ConversationService
 from .errors import ApiError, unauthorized
 from .providers import GeminiProvider
 from .schemas import (Locale, MessageInput, MessageResponse, SpeechSynthesisInput,
@@ -130,7 +130,10 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
                                      timeout=httpx.Timeout(config.provider_timeout_seconds, connect=4),
                                      limits=httpx.Limits(max_connections=64)) as client:
             app.state.auth = SupabaseAuthenticator(client, config)
-            app.state.conversations = ConversationService(GeminiProvider(client, config))
+            app.state.action_drafts = ActionDraftStore()
+            app.state.conversations = ConversationService(
+                GeminiProvider(client, config), drafts=app.state.action_drafts,
+            )
             app.state.speech = AzureSpeech(client, config) if config.azure_speech_key is not None else None
             app.state.speech_rate = SpeechRateLimit()
             yield
@@ -158,8 +161,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     async def send_message(conversation_id: UUID, message: MessageInput, request: Request):
         user = await authenticated_user(request)
         result = await request.app.state.conversations.send(user, conversation_id, message)
-        return MessageResponse(request_id=request.state.request_id, conversation_id=conversation_id,
-                               reply_text=result.reply_text, locale=message.locale)
+        return MessageResponse(
+            request_id=request.state.request_id,
+            conversation_id=conversation_id,
+            reply_text=result.reply_text,
+            locale=message.locale,
+            action=result.action,
+        )
 
     @app.post("/v1/speech/transcriptions", response_model=TranscriptionResponse, openapi_extra={
         "requestBody": {"required": True, "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},

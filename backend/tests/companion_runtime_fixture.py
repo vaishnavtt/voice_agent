@@ -32,17 +32,63 @@ def provider(request: httpx.Request) -> httpx.Response:
             "DisplayText": {"ml-IN": "നമസ്കാരം", "en-IN": "Good morning"}[locale],
         })
     assert request.url.host == "generativelanguage.googleapis.com"
-    count = len(json.loads(request.content)["contents"])
+    contents = json.loads(request.content)["contents"]
+    last_text = contents[-1]["parts"][0]["text"]
+    count = len(contents)
+    body: dict = {"reply_text": f"Fixture context entries: {count}", "proposed_action": None}
+    if last_text == "Remind me to take my medicine at 8 PM.":
+        body = {"reply_text": "Fixture reminder prompt: What is the name of your medicine?", "proposed_action": None}
+    elif count == 3 and last_text == "Demo Medicine A":
+        body = {
+            "reply_text": "Fixture reminder ready: Demo Medicine A every day at 20:00.",
+            "proposed_action": {
+                "type": "create_reminder",
+                "medicine_name": "Demo Medicine A",
+                "local_time": "20:00",
+                "timezone": "Asia/Kolkata",
+                "recurrence": "daily",
+                "scheduled_date": None,
+                "instruction": None,
+            },
+        }
+    elif count == 5 and last_text == "Change it to 9 PM":
+        body = {
+            "reply_text": "Fixture reminder updated: Demo Medicine A every day at 21:00.",
+            "proposed_action": {
+                "type": "create_reminder",
+                "medicine_name": "Demo Medicine A",
+                "local_time": "21:00",
+                "timezone": "Asia/Kolkata",
+                "recurrence": "daily",
+                "scheduled_date": None,
+                "instruction": None,
+            },
+        }
+    elif last_text == "രാത്രി 8 മണിക്ക് എന്റെ മരുന്ന് കഴിക്കാൻ ഓർമ്മിപ്പിക്കുക":
+        body = {"reply_text": "Fixture reminder ml prompt: മരുന്നിന്റെ പേര് എന്താണ്?", "proposed_action": None}
+    elif count == 3 and last_text == "ഡെമോ മെഡിസിൻ എ, എല്ലാ ദിവസവും":
+        body = {
+            "reply_text": "Fixture reminder ml ready: ഡെമോ മെഡിസിൻ എ 20:00.",
+            "proposed_action": {
+                "type": "create_reminder",
+                "medicine_name": "ഡെമോ മെഡിസിൻ എ",
+                "local_time": "20:00",
+                "timezone": "Asia/Kolkata",
+                "recurrence": "daily",
+                "scheduled_date": None,
+                "instruction": None,
+            },
+        }
     return httpx.Response(200, json={
         "candidates": [{"finishReason": "STOP", "content": {"parts": [
-            {"text": json.dumps({"reply_text": f"Fixture context entries: {count}"})}
+            {"text": json.dumps(body)}
         ]}}]
     })
 
 
 def synthesize_fixture(adapter, text: str, voice: str) -> SynthesisResult:
     del adapter
-    assert text.startswith("Fixture context entries:")
+    assert text.startswith("Fixture context entries:") or text.startswith("Fixture reminder")
     locale = "en-IN" if voice.startswith("en-IN") else "ml-IN"
     path = Path(__file__).resolve().parents[2] / "provider-fixtures" / f"companion-{locale}.wav"
     if path.exists():

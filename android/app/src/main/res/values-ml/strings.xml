@@ -56,4 +56,10 @@
     <string name="error_playback">ശബ്ദം നിർത്തി. മറുപടി വീണ്ടും കേൾക്കാം.</string>
     <string name="error_speech">ശബ്ദസേവനം ലഭ്യമല്ല. ടൈപ്പ് ചെയ്യാനും മറുപടി വായിക്കാനും കഴിയും.</string>
     <string name="skip_entrance">വരവ് ഒഴിവാക്കുക</string>
+    <string name="reminder_draft_title">ഓർമ്മപ്പെടുത്തൽ കരട് — സ്ഥിരീകരണം ആവശ്യമാണ്</string>
+    <string name="reminder_draft_summary">%1$s · %2$s · %3$s (v%4$d)</string>
+    <string name="reminder_draft_note">ഇതുവരെ ഷെഡ്യൂൾ ചെയ്തിട്ടില്ല. ഓർമ്മപ്പെടുത്തൽ വിഭാഗത്തിൽ സ്ഥിരീകരിക്കുക.</string>
+    <string name="recurrence_daily">എല്ലാ ദിവസവും</string>
+    <string name="recurrence_once">ഒരിക്കൽ</string>
+    <string name="recurrence_weekly">ആഴ്ചതോറും</string>
 </resources>

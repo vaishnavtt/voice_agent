@@ -1,5 +1,8 @@
 package org.eldercompanion.app
 
+import org.eldercompanion.app.companion.ConversationReply
+import org.eldercompanion.app.companion.ReminderProposalAction
+import org.eldercompanion.app.companion.ReminderProposalValidator
 import org.eldercompanion.app.speech.SpeechAudio
 import org.eldercompanion.app.speech.VisemeCue
 import org.eldercompanion.app.speech.WaveAudio
@@ -36,7 +39,7 @@ internal class ApiFailure(val reason: Failure) : Exception()
 
 internal interface CompanionBackend {
     suspend fun signIn(email: String, password: String): String
-    suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): String
+    suspend fun send(token: String, id: UUID, text: String, locale: String, source: InputSource): ConversationReply
     suspend fun transcribe(token: String, wav: ByteArray, locale: String): String
     suspend fun synthesize(token: String, text: String, locale: String): SpeechAudio
 }
@@ -70,17 +73,68 @@ internal class Api : CompanionBackend {
     }
 
     override suspend fun send(token: String, id: UUID, text: String, locale: String,
-                              source: InputSource): String {
+                              source: InputSource): ConversationReply {
         val data = JSONObject().put("text", text).put("locale", locale).put("source", source.wireValue)
         val request = backend(token, "/v1/conversations/$id/messages")
             .post(data.toString().toRequestBody(json)).build()
         val response = execute(request, onError = ::backendFailure)
+        return decodeConversationReply(response, id, locale)
+    }
+
+    internal fun decodeConversationReply(
+        response: JSONObject, expectedConversationId: UUID, expectedLocale: String,
+    ): ConversationReply {
         val reply = response.opt("reply_text") as? String
-        if (response.optString("conversation_id") != id.toString() ||
-            response.optString("locale") != locale || !response.has("action") ||
-            !response.isNull("action") || reply.isNullOrBlank() || reply.length > 6000
+        if (response.optString("conversation_id") != expectedConversationId.toString() ||
+            response.optString("locale") != expectedLocale || !response.has("action") ||
+            reply.isNullOrBlank() || reply.length > 6000
         ) throw ApiFailure(Failure.SERVICE)
-        return reply
+        if (response.isNull("action")) return ConversationReply(replyText = reply, action = null)
+        val actionJson = response.optJSONObject("action") ?: throw ApiFailure(Failure.SERVICE)
+        val action = decodeReminderAction(actionJson) ?: throw ApiFailure(Failure.SERVICE)
+        return ConversationReply(replyText = reply, action = action)
+    }
+
+    private fun decodeReminderAction(actionJson: JSONObject): ReminderProposalAction? {
+        val type = actionJson.opt("type") as? String ?: return null
+        val draftIdRaw = actionJson.opt("draft_id") as? String ?: return null
+        val version = exactInt(actionJson.opt("version")) ?: return null
+        val requiresConfirmation = actionJson.opt("requires_confirmation") as? Boolean ?: return null
+        val expiresAtRaw = actionJson.opt("expires_at") as? String ?: return null
+        val reminderJson = actionJson.optJSONObject("reminder") ?: return null
+        val medicineName = reminderJson.opt("medicine_name") as? String ?: return null
+        val localTime = reminderJson.opt("local_time") as? String ?: return null
+        val timezone = reminderJson.opt("timezone") as? String ?: return null
+        val recurrence = reminderJson.opt("recurrence") as? String ?: return null
+        val scheduledDate = reminderJson.optNullableStringOrInvalid("scheduled_date") ?: return null
+        val instruction = reminderJson.optNullableStringOrInvalid("instruction") ?: return null
+        return ReminderProposalValidator.parseAndValidate(
+            type = type,
+            draftIdRaw = draftIdRaw,
+            version = version,
+            requiresConfirmation = requiresConfirmation,
+            expiresAtRaw = expiresAtRaw,
+            medicineNameRaw = medicineName,
+            localTimeRaw = localTime,
+            timezoneRaw = timezone,
+            recurrenceRaw = recurrence,
+            scheduledDateRaw = scheduledDate.value,
+            instructionRaw = instruction.value,
+        )
+    }
+
+    private fun exactInt(value: Any?): Int? = when (value) {
+        is Int -> value
+        is Long -> if (value in Int.MIN_VALUE..Int.MAX_VALUE) value.toInt() else null
+        else -> null
+    }
+
+    private class OptionalField(val value: String?)
+
+    private fun JSONObject.optNullableStringOrInvalid(key: String): OptionalField? {
+        if (!has(key) || isNull(key)) return OptionalField(null)
+        val text = opt(key) as? String ?: return null
+        return OptionalField(text)
     }
 
     override suspend fun transcribe(token: String, wav: ByteArray, locale: String): String {

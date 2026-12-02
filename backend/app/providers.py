@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Literal, Protocol
 
@@ -11,6 +11,10 @@ from pydantic import ValidationError
 from .config import Settings
 from .errors import ApiError, timed_out, unavailable
 from .schemas import ConversationResult, Locale
+
+
+SUPPORTED_ACTIONS: tuple[str, ...] = ("create_reminder",)
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 @dataclass(frozen=True)
@@ -46,28 +50,17 @@ class GeminiProvider:
     async def reply(
         self, messages: Sequence[Turn], locale: Locale, allowed_actions: tuple[str, ...],
     ) -> ConversationResult:
-        if allowed_actions:
-            raise ValueError("Phase 1 only supports conversation")
+        unsupported = set(allowed_actions) - set(SUPPORTED_ACTIONS)
+        if unsupported:
+            raise ValueError(f"Unsupported allowed actions: {sorted(unsupported)}")
+        allow_reminder = "create_reminder" in allowed_actions
         language = {"en-IN": "English", "ml-IN": "Malayalam"}[locale]
+        system_text = self._system_instruction(language, allow_reminder)
+        generation_config = self._generation_config(allow_reminder)
         payload = {
-            "systemInstruction": {"parts": [{"text": (
-                f"Reply in {language}. You are an AI companion for older adults. "
-                "Use short, respectful sentences. Do not claim to be human or a clinician. "
-                "Do not diagnose, prescribe, or change medication. "
-                "For urgent danger, encourage contacting local emergency services or a trusted person. "
-                "You cannot place calls, send alerts, schedule reminders, or perform any actions. "
-                "Never claim you did any of those things."
-            )}]},
+            "systemInstruction": {"parts": [{"text": system_text}]},
             "contents": [{"role": turn.role, "parts": [{"text": turn.text}]} for turn in messages],
-            "generationConfig": {
-                "maxOutputTokens": 1024,
-                "responseMimeType": "application/json",
-                "responseSchema": {
-                    "type": "OBJECT",
-                    "properties": {"reply_text": {"type": "STRING"}},
-                    "required": ["reply_text"],
-                },
-            },
+            "generationConfig": generation_config,
         }
         try:
             async with asyncio.timeout(self.settings.provider_timeout_seconds):
@@ -91,9 +84,83 @@ class GeminiProvider:
                 part["text"] for part in candidate["content"]["parts"]
                 if "text" in part and part.get("thought") is not True
             )
-            return ConversationResult.model_validate_json(text)
+            result = ConversationResult.model_validate_json(text)
+            if result.proposed_action is not None and result.proposed_action.type not in allowed_actions:
+                raise ValueError("Action type not allowed")
+            return result
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, ValidationError):
             raise ApiError(502, "PROVIDER_ERROR", "The companion returned an unreadable reply.", True) from None
+
+    @staticmethod
+    def _system_instruction(language: str, allow_reminder: bool) -> str:
+        base = (
+            f"Reply in {language}. You are an AI companion for older adults. "
+            "Use short, respectful sentences. Do not claim to be human or a clinician. "
+            "Do not diagnose, prescribe, or change medication or doses. "
+            "For urgent danger, encourage contacting local emergency services or a trusted person. "
+            "You cannot place calls, send alerts, or directly save or schedule reminders. "
+            "Never claim you already placed a call, sent an alert, or saved or scheduled a reminder."
+        )
+        if not allow_reminder:
+            return base
+        today_ist = datetime.now(_IST).date().isoformat()
+        return (
+            f"{base} "
+            f"Today's date in Asia/Kolkata is {today_ist}. "
+            "Distinguish ordinary conversation from a user's request to create or update a medicine reminder. "
+            "For ordinary conversation, always set proposed_action to null. "
+            "When the user asks to set or update a medicine reminder, only populate proposed_action "
+            "with type 'create_reminder' once ALL required details are explicitly known from the user: "
+            "medicine_name (the exact name stated by the user; never invent a medicine name, dose, or instruction, "
+            "and never use a placeholder like 'medicine' or 'tablet'), "
+            "local_time (specific 24-hour HH:MM such as '20:00' for 8 PM or '08:00' for 8 AM), "
+            "recurrence ('daily', 'once', or 'weekly'), and timezone (IANA name, default 'Asia/Kolkata'). "
+            "Set scheduled_date ('YYYY-MM-DD') only when recurrence is 'once' and a specific date is known; otherwise null. "
+            "Set instruction only if the user explicitly gave one (such as 'after food'); otherwise null. "
+            "If the medicine name, exact time including AM/PM, or recurrence (such as every day vs once) is missing or ambiguous, "
+            "set proposed_action to null and ask a short clarifying question in reply_text. "
+            "When proposed_action is populated, summarize the medicine name, time, and recurrence clearly in reply_text "
+            "and ask the user to review and confirm the reminder draft. "
+            "Do not re-emit proposed_action on subsequent ordinary turns unless the user asks to create or revise a reminder."
+        )
+
+    @staticmethod
+    def _generation_config(allow_reminder: bool) -> dict:
+        if not allow_reminder:
+            return {
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {"reply_text": {"type": "STRING"}},
+                    "required": ["reply_text"],
+                },
+            }
+        return {
+            "maxOutputTokens": 1024,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "reply_text": {"type": "STRING"},
+                    "proposed_action": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "type": {"type": "STRING", "enum": ["create_reminder"]},
+                            "medicine_name": {"type": "STRING"},
+                            "local_time": {"type": "STRING"},
+                            "timezone": {"type": "STRING"},
+                            "recurrence": {"type": "STRING", "enum": ["daily", "once", "weekly"]},
+                            "scheduled_date": {"type": "STRING", "nullable": True},
+                            "instruction": {"type": "STRING", "nullable": True},
+                        },
+                        "required": ["type", "medicine_name", "local_time", "timezone", "recurrence"],
+                    },
+                },
+                "required": ["reply_text", "proposed_action"],
+            },
+        }
 
     async def _generate(self, payload: dict) -> httpx.Response:
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"

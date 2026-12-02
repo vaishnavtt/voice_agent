@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import java.util.Locale
 import org.eldercompanion.app.companion.Avatar
+import org.eldercompanion.app.companion.ReminderRecurrence
+import org.eldercompanion.app.companion.ValidatedReminderDraft
 
 class MainActivity : ComponentActivity() {
     private lateinit var model: CompanionModel
@@ -218,6 +220,10 @@ private fun ConversationScreen(
                     }
                 }
             }
+            val pendingDraft = model.pendingReminderDraft
+            if (pendingDraft != null && !keyboardOpen) {
+                ReminderDraftBanner(pendingDraft, label)
+            }
             Status(model, label)
             if (!model.busy) {
                 OutlinedTextField(model.draft, model::editDraft, Modifier.fillMaxWidth(), maxLines = 3,
@@ -300,6 +306,39 @@ private fun failureLabel(failure: Failure): Int = when (failure) {
     Failure.NO_SPEECH -> R.string.error_no_speech
     Failure.PLAYBACK -> R.string.error_playback
     Failure.SPEECH -> R.string.error_speech
+}
+
+@Composable
+private fun ReminderDraftBanner(draft: ValidatedReminderDraft, label: (Int) -> String) {
+    val recurrenceLabel = when (draft.reminder.recurrence) {
+        ReminderRecurrence.DAILY -> label(R.string.recurrence_daily)
+        ReminderRecurrence.ONCE -> label(R.string.recurrence_once)
+        ReminderRecurrence.WEEKLY -> label(R.string.recurrence_weekly)
+    }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label(R.string.reminder_draft_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                String.format(
+                    Locale.forLanguageTag(draft.locale),
+                    label(R.string.reminder_draft_summary),
+                    draft.reminder.medicineName,
+                    draft.reminder.localTime,
+                    recurrenceLabel,
+                    draft.version,
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            draft.reminder.instruction?.let { note ->
+                Text(note, style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(label(R.string.reminder_draft_note), style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable
