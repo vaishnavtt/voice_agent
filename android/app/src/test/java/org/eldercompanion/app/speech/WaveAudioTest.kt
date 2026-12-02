@@ -1,5 +1,7 @@
 package org.eldercompanion.app.speech
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -7,6 +9,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WaveAudioTest {
+    @Test fun nativeStereoVoiceIsResampledAndDownmixed() {
+        val stereo = shortArrayOf(2000, 0, 4000, 2000, 6000, 4000, 8000, 6000)
+        val wav = WaveAudio.encode(stereo, stereo.size)
+        ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(22, 2)
+            putInt(24, 32000)
+            putInt(28, 128000)
+            putShort(32, 4)
+        }
+        assertThrows(IllegalArgumentException::class.java) { WaveAudio.decode(wav) }
+        assertArrayEquals(shortArrayOf(1000, 5000), WaveAudio.decodeNative(wav))
+    }
+
     @Test fun pcmRoundTripAndTruncation() {
         val samples = shortArrayOf(0, -840, 32767, -32768, 42)
         val wav = WaveAudio.encode(samples, samples.size)

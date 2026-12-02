@@ -116,6 +116,7 @@ def synthesize_fixture(adapter, text: str, voice: str) -> SynthesisResult:
 
 AzureSpeech._synthesize = synthesize_fixture
 app = create_app(Settings(
+    _env_file=None, speech_stt_provider="azure", speech_tts_provider="azure",
     gemini_api_key="fixture-key", gemini_model="gemini-fixture",
     supabase_url="https://test.supabase.co", supabase_publishable_key="sb_publishable_fixture",
     azure_speech_key="azure-fixture-key", azure_speech_region="centralindia",

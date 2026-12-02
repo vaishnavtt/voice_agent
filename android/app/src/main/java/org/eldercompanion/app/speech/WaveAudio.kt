@@ -25,14 +25,19 @@ internal object WaveAudio {
             for (index in 0 until count) putShort(samples[index])
         }.array()
 
-    fun decode(bytes: ByteArray): ShortArray {
-        require(bytes.size in 46..3_200_000)
+    fun decode(bytes: ByteArray): ShortArray = decodePcm(bytes, native = false)
+
+    fun decodeNative(bytes: ByteArray): ShortArray = decodePcm(bytes, native = true)
+
+    private fun decodePcm(bytes: ByteArray, native: Boolean): ShortArray {
+        require(bytes.size in 46..(if (native) 12_800_000 else 3_200_000))
         val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         require(tag(bytes, 0) == "RIFF" && tag(bytes, 8) == "WAVE")
         val riffEnd = input.getInt(4).toLong() + 8
         require(riffEnd in 44..bytes.size.toLong())
         var position = 12
-        var formatFound = false
+        var rate = 0
+        var channels = 0
         while (position + 8 <= riffEnd) {
             val size = input.getInt(position + 4)
             val data = position + 8
@@ -40,14 +45,31 @@ internal object WaveAudio {
             when (tag(bytes, position)) {
                 "fmt " -> {
                     require(size >= 16 && input.getShort(data).toInt() == 1 &&
-                        input.getShort(data + 2).toInt() == 1 && input.getInt(data + 4) == SPEECH_RATE &&
-                        input.getShort(data + 12).toInt() == 2 && input.getShort(data + 14).toInt() == 16)
-                    formatFound = true
+                        input.getShort(data + 14).toInt() == 16)
+                    channels = input.getShort(data + 2).toInt()
+                    rate = input.getInt(data + 4)
+                    require(input.getShort(data + 12).toInt() == channels * 2)
+                    require(if (native) channels in 1..2 && rate in 8000..48000 else channels == 1 && rate == SPEECH_RATE)
                 }
                 "data" -> {
-                    require(formatFound && size > 0 && size % 2 == 0)
+                    require(rate > 0 && channels > 0 && size > 0 && size % (2 * channels) == 0)
                     input.position(data)
-                    return ShortArray(size / 2).also { input.asShortBuffer().get(it) }
+                    val pcm = input.asShortBuffer()
+                    val frames = size / (2 * channels)
+                    val count = frames * SPEECH_RATE.toLong() / rate
+                    require(count in 1..1_599_978)
+                    if (channels == 1 && rate == SPEECH_RATE) return ShortArray(frames).also { pcm.get(it) }
+                    fun sample(frame: Int): Int {
+                        val offset = frame * channels
+                        return if (channels == 1) pcm[offset].toInt() else (pcm[offset].toInt() + pcm[offset + 1]) / 2
+                    }
+                    return ShortArray(count.toInt()) { index ->
+                        val position = index * rate.toLong()
+                        val left = (position / SPEECH_RATE).toInt()
+                        val right = minOf(left + 1, frames - 1)
+                        val mix = (position % SPEECH_RATE).toInt()
+                        ((sample(left) * (SPEECH_RATE - mix) + sample(right) * mix) / SPEECH_RATE).toShort()
+                    }
                 }
             }
             position = data + size + size % 2

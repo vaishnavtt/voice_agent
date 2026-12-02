@@ -25,6 +25,7 @@ import org.eldercompanion.app.companion.ReminderSchedulingResult
 import org.eldercompanion.app.companion.ValidatedReminderDraft
 import org.eldercompanion.app.companion.extractJwtSubject
 import org.eldercompanion.app.speech.Microphone
+import org.eldercompanion.app.speech.AndroidSpeech
 import org.eldercompanion.app.speech.Mouth
 import org.eldercompanion.app.speech.Playback
 import org.eldercompanion.app.speech.Recorder
@@ -41,6 +42,7 @@ internal class CompanionModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
     val entrance = EntranceSession()
     private val playback = Playback(application)
+    private val androidSpeech = AndroidSpeech(application)
     private val handoff = ReminderHandoffCoordinator(reminderHandoff, clockMillis)
     private var token: String? = null
     private var currentUserId: UUID? = null
@@ -279,7 +281,9 @@ internal class CompanionModel @JvmOverloads constructor(
             val breakAt = if (end < remaining.length) remaining.lastIndexOf(' ', end - 1) else -1
             val split = if (breakAt > end / 2) breakAt else end
             activity = ActivityState.SYNTHESIZING
-            val audio = withAuthenticatedSession { api.synthesize(it, remaining.substring(0, split), language) }
+            val chunk = remaining.substring(0, split)
+            val audio = androidSpeech.synthesize(chunk, language)
+                ?: withAuthenticatedSession { api.synthesize(it, chunk, language) }
             activity = ActivityState.SPEAKING
             try {
                 playback.play(audio, { mouth = it }) {
@@ -339,6 +343,11 @@ internal class CompanionModel @JvmOverloads constructor(
     fun signOut() {
         cancel()
         clearSession()
+    }
+
+    override fun onCleared() {
+        androidSpeech.close()
+        super.onCleared()
     }
 
     private fun clearDraft() {

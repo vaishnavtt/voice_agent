@@ -61,7 +61,7 @@ def service():
             return self.results.pop(0) if self.results else reply()
 
     upstream = Upstream()
-    with TestClient(create_app(Settings(**CONFIG), transport=httpx.MockTransport(upstream.handle))) as client:
+    with TestClient(create_app(Settings(_env_file=None, **CONFIG), transport=httpx.MockTransport(upstream.handle))) as client:
         yield client, upstream
 
 
@@ -94,7 +94,11 @@ def test_readiness_requires_auth_and_reports_wiring_only(service):
     response = client.get("/v1/readiness", headers={"Authorization": token()})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {"gemini_configured": True, "azure_speech_configured": False}
+    assert response.json() == {
+        "gemini_configured": True, "azure_speech_configured": False,
+        "speech_stt_provider": "faster_whisper", "speech_tts_provider": "android",
+        "speech_stt_configured": True, "speech_backend_tts_configured": False,
+    }
     assert len(upstream.auth) == 1 and not upstream.calls
 
 

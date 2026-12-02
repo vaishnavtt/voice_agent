@@ -62,7 +62,7 @@ async def read_wav(request: Request) -> bytes:
     except (wave.Error, EOFError, ValueError, struct.error):
         raise ApiError(422, "INVALID_INPUT", "Use up to 30 seconds of mono 16 kHz, 16-bit PCM WAV audio.") from None
 
-    # Send only the validated samples and a standard WAV header to Azure.
+    # Pass only validated samples and a standard WAV header to the selected provider.
     canonical = BytesIO()
     with wave.open(canonical, "wb") as target:
         target.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))

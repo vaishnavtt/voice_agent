@@ -1,5 +1,6 @@
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field, HttpUrl, SecretStr, ValidationError, field_validator, model_validator
@@ -26,6 +27,13 @@ class Settings(BaseSettings):
     supabase_publishable_key: Credential
     provider_timeout_seconds: float = Field(default=20, ge=1, le=25)
     max_transient_retries: int = Field(default=1, ge=0, le=1)
+    speech_stt_provider: Literal["faster_whisper", "azure", "disabled"] = "faster_whisper"
+    speech_tts_provider: Literal["android", "mms", "azure"] = "android"
+    speech_model_dir: Path = Path("../.tooling/speech-models")
+    whisper_model: Literal["base", "small", "medium", "large-v3-turbo"] = "small"
+    whisper_malayalam_model: Literal["small-malayalam-v2", "shared"] = "small-malayalam-v2"
+    whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
+    local_speech_timeout_seconds: float = Field(default=28, ge=1, le=30)
     azure_speech_key: SecretStr | None = None
     azure_speech_region: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9]{1,30}$")
     azure_tts_voice_ml: str = Field(default="ml-IN-SobhanaNeural", pattern=r"^ml-IN-[A-Za-z0-9]{1,60}Neural$")
@@ -54,6 +62,8 @@ class Settings(BaseSettings):
     def require_speech_credentials_pair(self) -> "Settings":
         if (self.azure_speech_key is None) != (self.azure_speech_region is None):
             raise ValueError("set both AZURE_SPEECH_KEY and AZURE_SPEECH_REGION")
+        if "azure" in (self.speech_stt_provider, self.speech_tts_provider) and self.azure_speech_key is None:
+            raise ValueError("Azure Speech requires both AZURE_SPEECH_KEY and AZURE_SPEECH_REGION")
         return self
 
     @field_validator("supabase_url")

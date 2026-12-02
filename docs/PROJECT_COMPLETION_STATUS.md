@@ -41,7 +41,7 @@ The private GitHub branch `feature/healthcare` resolved to `c4e3f8014de6f489a57b
 
 **Supabase Auth verified for the development account.** Password sign-in and the live Auth identity lookup returned HTTP 200. The confirmed email, user ID and session subject matched. The auth-only FastAPI probe accepted the valid bearer on the protected synthesis route, which then reported that Azure was unconfigured. Missing, malformed, synthetic expired-claim and invalid-signature tokens returned HTTP 401 from FastAPI. Live Auth rejected the bad signature with HTTP 403. Supabase logout for the probe's session returned HTTP 204 and a refresh attempt returned HTTP 400.
 
-**Gemini and Azure blocked.** The ignored `backend/.env` holds the Supabase URL and publishable key. Standard backend startup still requires `GEMINI_API_KEY` and `GEMINI_MODEL`. Azure needs `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`. Use the confirmed test account and follow [SETUP.md](SETUP.md) for live bilingual conversation and speech checks. Usable live visemes and bilingual speech quality are unknown for `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`.
+**Gemini and local speech verified at the adapter level.** Gemini 3.5 Flash-Lite passed English, Malayalam context, draft and clarification checks. Faster-Whisper processed real English and Malayalam recordings on CPU. The tuned Malayalam model returned the correct script, with high word errors on the two tested samples. Meta MMS generated real WAV in both languages. Native offline voices are unavailable on the test emulator. Device voice quality, live sign-in and microphone-to-character acceptance are pending. [Measured results](MEMBER_1_STATUS.md)
 
 ## 5. Physical-device acceptance
 
@@ -57,7 +57,7 @@ Implementation coverage counts VERIFIED and IMPLEMENTED BUT UNVERIFIED. Verified
 
 **Implementation coverage: 7/22 (32%). Verified acceptance: 5/22 (23%).** The live Supabase checks add evidence to rows 12 and 21. Neither row's full acceptance criteria were met.
 
-- **Member 1 readiness.** The companion software and phone test package are ready for acceptance. Of the eight companion-owned rubric rows (1, 2, 3, 6, 7, 8, 16 and 21), **7/8 implemented** and **5/8 verified** under the existing criteria. Row 21 still waits for live Gemini and Azure. Android live account acceptance is also outstanding.
+- **Member 1 readiness.** Of the eight companion-owned rubric rows (1, 2, 3, 6, 7, 8, 16 and 21), **7/8 implemented** and **5/8 verified**. Real provider checks add evidence for row 21 without meeting its device and bilingual quality criteria. Android live account acceptance is also outstanding.
 - **Member 2 published readiness.** Phase 1 baseline only. Current source and physical-device evidence are required to update the care-related rows.
 - **Cross-member readiness.** Input and result boundaries are available and tested with fixtures. Verified joint confirmation, scheduling, handwriting and navigation remain pending.
 
@@ -85,7 +85,7 @@ Implementation coverage counts VERIFIED and IMPLEMENTED BUT UNVERIFIED. Verified
 | 18 | Sensitive-data lifecycle across all modules. Transient speech and routine secret handling exist; care caches and notification previews are pending. | PARTIAL |
 | 19 | Real target Android build installation and device smoke | BLOCKED |
 | 20 | Large-text, touch targets, muted/reduced motion and TalkBack across all core tasks. Companion has local coverage; complete phone workflow is pending. | PARTIAL |
-| 21 | Live Gemini/Azure/Supabase evidence, bilingual quality and voice-specific timings. Live Supabase sign-in, valid and invalid bearer checks, and test-session logout passed. Gemini and Azure remain blocked. | BLOCKED |
+| 21 | Live Gemini/Supabase and authorized local speech evidence, bilingual quality and voice-specific timings. Real adapters passed execution checks. Malayalam quality and native voice/device acceptance remain outstanding. | PARTIAL |
 | 22 | Full handoff package with source, pinned builds, setup, migrations/RLS and measured live demo evidence | PARTIAL |
 
 ## 8. Optional features excluded from the hackathon scope
@@ -95,10 +95,10 @@ P1/P2 polish and fallback activation remain deferred: picture shortcuts, wake wo
 ## 9. Actual test results
 
 - Supabase session check: **19 focused pytest cases passed** with mocked upstreams where applicable. Live positive and negative authentication and logout results are in section 4. The configured Android debug build installed and opened the sign-in screen on Android 14. App sign-in and local logout are pending private credential entry on the emulator.
-- Member 1 backend on Python 3.12: **79 passed**. `compileall` and `pip check` passed. Fixtures cover overlapping turns, provider failures, readiness authentication, conversation isolation and draft safety.
+- Member 1 backend on Python 3.12: **81 passed**. `compileall` and `pip check` passed. Fixtures cover local speech routing, busy-slot retention, provider errors, readiness authentication, conversation isolation and draft safety.
 - Published healthcare baseline: **29 passed** in an isolated source snapshot.
-- Android: **11 JVM tests passed**. Debug app and instrumentation APK built, passed v2 signature verification and installed on an isolated Android 14 API 34 emulator. Lint reported no issues. **3/3** runtime probes passed: transport, companion and arrival. The expanded fixture probe passed local logout and empty state, fresh conversation ID, and trusted scheduling-result receipt checks. Both APKs passed the credential-pattern check.
-- Scenario A (talking companion): fixture speech and authenticated local HTTP round trip passed. The emulator opened and released AudioRecord, played WAV via AudioTrack, drove viseme and amplitude paths, rendered walk/greeting and settled to idle. Live microphone-to-cloud and audible physical playback acceptance are blocked.
+- Android: **12 JVM tests passed**. Debug app and instrumentation APK built, passed v2 signature verification and installed on Android 14 API 34. Lint reported no issues. Three regression probes passed. Transport reached the normal backend. Two additional probes played the real English and Malayalam Gemini-to-MMS WAVs through fixture transport and verified amplitude-driven mouth movement and return to idle.
+- Scenario A (talking companion): live Faster-Whisper, Gemini and MMS were chained at the adapter level in English and Malayalam. The emulator opened and released AudioRecord, played WAV via AudioTrack, drove mouth movement, rendered walk/greeting and settled to idle under the fixture harness. The authenticated phone microphone-to-playback path remains pending.
 - Scenario B (multimodal reminder): English and Malayalam voice fixtures produced clarification and accepted confirmed handwriting text into the same conversation. A read-only proposal was delivered. Real handwriting recognition, explicit confirmation, save, alarm and notification are pending Member 2's implementation.
 - Scenario C (safety): malformed proposals, unauthenticated requests, cross-owner, expired, stale and replayed draft checks passed in tests. An actual confirmation retry, Room write, alarm registration and no-notification assertion still need healthcare integration.
 - Scenario D (emergency): blocked on the missing trusted-contact and dialer implementation.

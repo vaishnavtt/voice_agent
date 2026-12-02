@@ -16,6 +16,7 @@ from .auth import SupabaseAuthenticator
 from .config import Settings, get_settings
 from .conversation import ActionDraftStore, ConversationService
 from .errors import ApiError, unauthorized
+from .local_speech import FasterWhisperSpeech, MmsSpeech
 from .providers import GeminiProvider
 from .schemas import (Locale, MessageInput, MessageResponse, SpeechSynthesisInput,
                       SynthesisResponse, TranscriptionResponse)
@@ -34,9 +35,9 @@ async def authenticated_user(request: Request) -> UUID:
     return await request.app.state.auth.authenticate(match[1])
 
 
-async def speech_for_request(request: Request) -> AzureSpeech:
+async def speech_for_request(request: Request, operation: str):
     user = await authenticated_user(request)
-    speech = request.app.state.speech
+    speech = getattr(request.app.state, operation)
     if speech is None:
         raise speech_unconfigured()
     request.app.state.speech_rate.check(user)
@@ -134,7 +135,14 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             app.state.conversations = ConversationService(
                 GeminiProvider(client, config), drafts=app.state.action_drafts,
             )
-            app.state.speech = AzureSpeech(client, config) if config.azure_speech_key is not None else None
+            azure = (AzureSpeech(client, config)
+                     if "azure" in (config.speech_stt_provider, config.speech_tts_provider) else None)
+            app.state.transcriber = {"azure": azure, "disabled": None}.get(config.speech_stt_provider)
+            if config.speech_stt_provider == "faster_whisper":
+                app.state.transcriber = FasterWhisperSpeech(config)
+            app.state.synthesizer = azure if config.speech_tts_provider == "azure" else None
+            if config.speech_tts_provider == "mms":
+                app.state.synthesizer = MmsSpeech(config)
             app.state.speech_rate = SpeechRateLimit()
             yield
 
@@ -158,9 +166,18 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return {"status": "ok"}
 
     @app.get("/v1/readiness")
-    async def readiness(request: Request) -> dict[str, bool]:
+    async def readiness(request: Request) -> dict[str, bool | str]:
         await authenticated_user(request)
-        return {"gemini_configured": True, "azure_speech_configured": request.app.state.speech is not None}
+        transcriber, synthesizer = request.app.state.transcriber, request.app.state.synthesizer
+        config = settings if settings is not None else get_settings()
+        return {
+            "gemini_configured": True,
+            "azure_speech_configured": isinstance(transcriber, AzureSpeech) or isinstance(synthesizer, AzureSpeech),
+            "speech_stt_provider": config.speech_stt_provider,
+            "speech_tts_provider": config.speech_tts_provider,
+            "speech_stt_configured": transcriber is not None,
+            "speech_backend_tts_configured": synthesizer is not None,
+        }
 
     @app.post("/v1/conversations/{conversation_id}/messages", response_model=MessageResponse)
     async def send_message(conversation_id: UUID, message: MessageInput, request: Request):
@@ -178,13 +195,13 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         "requestBody": {"required": True, "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
     })
     async def transcribe(request: Request, locale: Locale):
-        speech = await speech_for_request(request)
+        speech = await speech_for_request(request, "transcriber")
         result = await speech.transcribe(await read_wav(request), locale)
         return TranscriptionResponse(request_id=request.state.request_id, locale=locale, **result.model_dump())
 
     @app.post("/v1/speech/synthesis", response_model=SynthesisResponse)
     async def synthesize(request: Request, message: SpeechSynthesisInput):
-        speech = await speech_for_request(request)
+        speech = await speech_for_request(request, "synthesizer")
         result = await speech.synthesize(message.text, message.locale)
         return SynthesisResponse(request_id=request.state.request_id, locale=message.locale, **result.model_dump())
 

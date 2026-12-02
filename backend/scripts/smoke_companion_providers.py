@@ -6,6 +6,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import sys
+from time import perf_counter
 from uuid import uuid4
 import wave
 
@@ -23,8 +24,15 @@ def require(condition, message):
 
 def expect(response, status, label):
     require(response.status_code == status, f"{label}: expected HTTP {status}, got {response.status_code}")
-    print(f"{label}: HTTP {status}", flush=True)
+    report(f"{label}: HTTP {status}")
     return response
+
+
+def report(message):
+    print(message, flush=True)
+    if path := os.environ.get("ELDER_COMPANION_SMOKE_LOG"):
+        with open(path, "a", encoding="utf-8") as status:
+            status.write(message + "\n")
 
 
 def list_models(client):
@@ -90,13 +98,14 @@ def conversation(client):
     print("Review clarification wording and bilingual fluency separately. No confirmation route was invoked.")
 
 
-def speech(client, english_wav, malayalam_wav):
+def speech(client, english_wav, malayalam_wav, use_conversation=False):
     paths = {"en-IN": english_wav, "ml-IN": malayalam_wav}
     for locale, fixture in paths.items():
         with wave.open(str(fixture), "rb") as wav:
             require((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 16000),
                     f"{locale}: supply mono 16-bit 16 kHz PCM WAV")
             require(0 < wav.getnframes() <= 480000, f"{locale}: input must be at most 30 seconds")
+        started = perf_counter()
         result = expect(client.post("/v1/speech/transcriptions", params={"locale": locale},
                                     headers={"Content-Type": "audio/wav"}, content=fixture.read_bytes()),
                         200, f"{locale} live transcription")
@@ -106,6 +115,15 @@ def speech(client, english_wav, malayalam_wav):
             require(any("\u0d00" <= letter <= "\u0d7f" for letter in transcript.text),
                     "Malayalam transcription did not contain Malayalam script")
         text = "നമസ്കാരം. ഇന്ന് സുഖമാണോ?" if locale == "ml-IN" else "Good morning. How are you today?"
+        if use_conversation:
+            reply = expect(client.post(f"/v1/conversations/{uuid4()}/messages",
+                                       json={"locale": locale, "source": "voice", "text": transcript.text}),
+                           200, f"{locale} live transcription-to-Gemini")
+            text = MessageResponse.model_validate(reply.json()).reply_text
+            if locale == "ml-IN":
+                require(any("\u0d00" <= letter <= "\u0d7f" for letter in text),
+                        "Gemini reply did not contain Malayalam script")
+            text = text[:1000]
         audio_response = expect(client.post("/v1/speech/synthesis", json={"locale": locale, "text": text}),
                                 200, f"{locale} live synthesis")
         audio = SynthesisResponse.model_validate(audio_response.json())
@@ -115,8 +133,9 @@ def speech(client, english_wav, malayalam_wav):
                     and wav.getnframes() > 0, f"{locale}: invalid output WAV")
         require(all(0 <= item.offset_ms <= audio.duration_ms and 0 <= item.viseme_id <= 21
                     for item in audio.visemes), f"{locale}: invalid viseme range")
-        print(f"{locale}: voice {audio.voice}, {audio.duration_ms} ms, "
-              f"{len(audio.word_timings)} word timings, {len(audio.visemes)} visemes")
+        report(f"{locale}: voice {audio.voice}, {audio.duration_ms} ms, "
+               f"{len(audio.word_timings)} word timings, {len(audio.visemes)} visemes, "
+               f"{perf_counter() - started:.2f}s total backend checks")
     expect(client.post("/v1/speech/transcriptions", params={"locale": "en-IN"},
                        headers={"Content-Type": "audio/wav"}, content=b"not a WAV"), 422, "Invalid WAV rejection")
 
@@ -126,9 +145,10 @@ def main():
     sub = parser.add_subparsers(dest="check", required=True)
     sub.add_parser("models")
     sub.add_parser("conversation")
-    speech_parser = sub.add_parser("speech")
-    speech_parser.add_argument("english_wav", type=Path)
-    speech_parser.add_argument("malayalam_wav", type=Path)
+    for mode in ("speech", "pipeline"):
+        speech_parser = sub.add_parser(mode)
+        speech_parser.add_argument("english_wav", type=Path)
+        speech_parser.add_argument("malayalam_wav", type=Path)
     args = parser.parse_args()
     with httpx.Client(timeout=15, follow_redirects=False) as upstream:
         if args.check == "models":
@@ -151,8 +171,10 @@ def main():
                     require(ready.get("gemini_configured") is True, "Backend Gemini configuration is missing")
                     conversation(backend)
                 else:
-                    require(ready.get("azure_speech_configured") is True, "Backend Azure configuration is missing")
-                    speech(backend, args.english_wav, args.malayalam_wav)
+                    require(ready.get("speech_stt_configured") is True, "Backend transcription is disabled")
+                    require(ready.get("speech_backend_tts_configured") is True,
+                            "Backend synthesis is disabled; use the Android device to test native synthesis")
+                    speech(backend, args.english_wav, args.malayalam_wav, args.check == "pipeline")
         finally:
             expect(upstream.post(f"{settings.auth_url}/logout", params={"scope": "local"},
                                  headers={"Authorization": bearer,
@@ -165,7 +187,7 @@ if __name__ == "__main__":
         main()
     except (RuntimeError, httpx.HTTPError, ValueError, KeyError, OSError, wave.Error) as exc:
         if type(exc) is RuntimeError:
-            print(f"FAIL: {exc}", file=sys.stderr)
+            report(f"FAIL: {exc}")
         else:
-            print(f"FAIL: {type(exc).__name__}", file=sys.stderr)
+            report(f"FAIL: {type(exc).__name__}")
         sys.exit(1)

@@ -20,7 +20,8 @@ from test_api import CONFIG, OWNER, token
 STT = "/v1/speech/transcriptions"
 TTS = "/v1/speech/synthesis"
 KEY = "azure-test-fixture"
-CONFIGURED = {**CONFIG, "azure_speech_key": KEY, "azure_speech_region": "centralindia"}
+CONFIGURED = {**CONFIG, "azure_speech_key": KEY, "azure_speech_region": "centralindia",
+              "speech_stt_provider": "azure", "speech_tts_provider": "azure"}
 
 
 def wav(*, sample_rate=16_000, frames=1600):
@@ -44,7 +45,7 @@ def speech_client():
         calls.append(request)
         return httpx.Response(upstream.status, json=upstream.result)
 
-    app = create_app(Settings(**CONFIGURED), transport=httpx.MockTransport(provider))
+    app = create_app(Settings(_env_file=None, **CONFIGURED), transport=httpx.MockTransport(provider))
     with TestClient(app) as client:
         yield client, upstream
 
@@ -118,7 +119,7 @@ def test_speech_requires_authentication(speech_client, path, body, media):
 
 
 def test_azure_credentials_are_optional_as_a_pair():
-    defaults = Settings(**CONFIG, azure_speech_key="", azure_speech_region="", azure_tts_voice_ml="")
+    defaults = Settings(_env_file=None, **CONFIG, azure_speech_key="", azure_speech_region="", azure_tts_voice_ml="")
     assert defaults.azure_speech_key is None
     assert defaults.azure_tts_voice_ml == "ml-IN-SobhanaNeural"
     with pytest.raises(ValidationError):
@@ -129,7 +130,7 @@ def test_azure_credentials_are_optional_as_a_pair():
 
 def test_speech_unconfigured_keeps_backend_available():
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"id": str(OWNER)}))
-    app = create_app(Settings(**CONFIG, azure_speech_key="", azure_speech_region=""), transport=transport)
+    app = create_app(Settings(_env_file=None, **CONFIG), transport=transport)
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
         response = synthesize(client)
@@ -203,7 +204,7 @@ def test_synthesis_cancellation_redacts_provider_details(speech_client, monkeypa
 def test_synthesis_timeout_keeps_native_worker_bounded(speech_client, monkeypatch):
     client, _ = speech_client
     released = Event()
-    client.app.state.speech.timeout = 0.05
+    client.app.state.synthesizer.timeout = 0.05
     monkeypatch.setattr(speech, "MAX_PROVIDER_CALLS", 1)
     monkeypatch.setattr(speech.AzureSpeech, "_synthesize", lambda *args: released.wait(3))
     try:

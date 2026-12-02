@@ -10,3 +10,4 @@
 | HTTPS for Supabase and release API connections | Debug permits only localhost cleartext for USB-reversed loopback. Release has no default API URL. |
 | Compose-drawn companion with motion toggle | Original placeholder with idle/thinking behavior. Listening and speaking are deferred with voice. |
 | Azure Speech, ML Kit Digital Ink, Supabase PostgreSQL, and FCM readiness only | Phase 1 prepares verification procedures. Care workflows and persistence remain outside this implementation. No alternative provider is enabled. |
+| Faster-Whisper and native Android TTS after Azure subscription activation failed | The team lead authorized the speech-only change on 3 December 2026. Audio stays between the handset and the local backend by default. Android prefers exact-locale offline voices and uses the existing PCM player. Meta MMS is an opt-in non-commercial fallback. Gemini and Supabase retain their roles. |

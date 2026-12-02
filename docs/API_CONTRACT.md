@@ -2,7 +2,7 @@
 
 `GET /health` returns 200 and `{"status":"ok"}` after a valid startup. It does not contact providers.
 
-`GET /v1/readiness` requires a valid Supabase bearer token and returns `gemini_configured` and `azure_speech_configured` booleans. It verifies the token with Auth and reports which adapters are configured. Run the provider smoke tests to verify connectivity and usable responses.
+`GET /v1/readiness` requires a valid Supabase bearer token. It reports `gemini_configured`, `speech_stt_provider`, `speech_tts_provider`, `speech_stt_configured`, and `speech_backend_tts_configured`. The legacy `azure_speech_configured` flag indicates whether either server adapter selects Azure. Run the provider smoke tests to verify usable responses.
 
 `POST /v1/conversations/{id}/messages` accepts a client-generated UUID and a Supabase access token in `Authorization: Bearer ...`. Body example:
 
@@ -20,14 +20,14 @@ Success is 200 with `request_id`, `conversation_id`, `reply_text`, `locale` and 
 
 The conversation key combines the verified user and conversation UUID. The backend retains up to six completed turns per conversation in memory, expiring idle history after 30 minutes. Successful turns are saved as a user/reply pair. Failed turns do not change history. Restarts clear history. Run one backend worker in Phase 1. Keep the same UUID for successive sends and generate a new UUID on sign-in. Cancelling the Android wait does not guarantee an already accepted server request was cancelled.
 
-## Azure Speech
+## Speech
 
-Both endpoints require a Supabase bearer token and use the same request IDs, error envelope, and `Cache-Control: no-store`. Use `ml-IN` or `en-IN`. Speech payloads go to Azure and are handled in memory by the backend.
+Both endpoints require a Supabase bearer token and use the same request IDs, error envelope, and `Cache-Control: no-store`. Use `ml-IN` or `en-IN`. Faster-Whisper receives WAV audio on the FastAPI host and runs without external speech API calls. Android prefers a downloaded native voice and normalizes its output for the existing player. The optional backend MMS adapter runs locally and provides no visemes or word timing.
 
-- `POST /v1/speech/transcriptions?locale=ml-IN` accepts a raw `audio/wav` body. Supply mono 16-bit PCM at 16 kHz, up to 30 seconds and 1,000,000 bytes. Returns `request_id`, `locale`, `text`, and `timing` with `offset_ms` and `duration_ms` when supplied by Azure, otherwise `null`. Silence or no match returns `422 NO_SPEECH`.
+- `POST /v1/speech/transcriptions?locale=ml-IN` accepts a raw `audio/wav` body. Supply mono 16-bit PCM at 16 kHz, up to 30 seconds and 1,000,000 bytes. Returns `request_id`, `locale`, `text`, and `timing` with `offset_ms` and `duration_ms` when available, otherwise `null`. Silence or no match returns `422 NO_SPEECH`.
 - `POST /v1/speech/synthesis` accepts JSON such as `{"locale":"en-IN","text":"Good morning."}`. Text is trimmed and limited to 1,000 characters. Returns `request_id`, `locale`, `voice`, `content_type` (`audio/wav`), `audio_base64` (mono 16-bit PCM at 16 kHz), `duration_ms`, `word_timings` (`offset_ms`, `duration_ms`), and `visemes` (`offset_ms`, `viseme_id`). Offsets are relative to the start of the audio. Timing lists can be empty depending on the voice and Azure response.
 
-The endpoints share a limit of ten requests per user per minute. Missing Azure configuration returns `503 PROVIDER_CONFIGURATION_ERROR`. Provider errors are sanitized and deadlines return `504 TIMEOUT`. The backend does not retry Speech calls automatically.
+The endpoints share a limit of ten requests per user per minute. A disabled backend route or missing local model returns `503 PROVIDER_CONFIGURATION_ERROR`. Local inference admits one native job per provider. A new request during a busy inference returns `503 PROVIDER_UNAVAILABLE`. Deadline expiry returns `504 TIMEOUT`, and the slot remains occupied until the native job exits. Client cancellation stops waiting and playback. The backend performs no automatic speech request retry.
 
 The Android handwriting adapter can call `CompanionModel.prepareConfirmedInput(text, InputSource.HANDWRITING, locale)` with an accepted candidate to open the shared editable preview. Only Send submits it. The method returns false if the account is signed out, a request is active, an existing draft would be replaced, or the input is invalid. The app shell owns navigation and the conversation model owns the account token and UUID. Feature controllers can use `withAuthenticatedSession { bearer -> request(bearer) }` for a scoped request. A session change discards the old request result. Keep the bearer inside the request and launch from a lifecycle-bound scope.
 

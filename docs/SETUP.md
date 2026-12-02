@@ -16,12 +16,13 @@ Install Python 3.12 or use an existing Python 3.12 executable. If the Python Lau
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 .\.venv\Scripts\python.exe -m pip check
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
+
+To run the full test suite, install `requirements-dev.txt` from `backend/` and run `..\.venv\Scripts\python.exe -m pytest -q`. This includes tests for the optional Azure adapter.
 
 Privately populate `backend/.env` with `GEMINI_API_KEY`, `GEMINI_MODEL`, `SUPABASE_URL`, and `SUPABASE_PUBLISHABLE_KEY`. Enable email/password sign-in in the Supabase project and create a confirmed fictional test user. Use the same project in Android and FastAPI. No privileged Supabase key is needed. From `backend` run:
 
@@ -44,9 +45,10 @@ The extended smoke checks authenticated readiness and structured reminders or sp
 ..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers models
 ..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers conversation
 ..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers speech ..\provider-fixtures\en-IN.wav ..\provider-fixtures\ml-IN.wav
+..\.venv\Scripts\python.exe -m scripts.smoke_companion_providers pipeline ..\provider-fixtures\en-IN.wav ..\provider-fixtures\ml-IN.wav
 ```
 
-The `models` command reads the key locally without a model selection or a running backend. Select an available text generation model with structured-output support and verify its free-tier entitlement in your project. The `conversation` and `speech` commands require the normal server on loopback and prompt privately for the confirmed account. They print status and timing counts. Handwriting/voice labels in the conversation probe exercise shared backend context. Use the [physical-device guide](MEMBER_2_VOICE_TEST_GUIDE.md) for the real microphone and handwriting input paths.
+The `models` command reads the key locally without a model selection or a running backend. Select an available text generation model with structured-output support and verify its free-tier entitlement in your project. The tested configuration used `gemini-3.5-flash-lite`. The other commands require the normal server on loopback and prompt privately for the confirmed account. With backend synthesis enabled, `pipeline` transcribes each recording, sends the transcript to Gemini and synthesizes the actual reply. Use the [physical-device guide](MEMBER_2_VOICE_TEST_GUIDE.md) for the real microphone and handwriting input paths.
 
 ## Android on Windows
 
@@ -102,50 +104,31 @@ $r.models | Where-Object { $_.name -like 'models/gemini-*' -and $_.supportedGene
 
 Use the bare model identifier in `GEMINI_MODEL` after confirming structured output support. Run the two-turn smoke above. Absent credentials, Malayalam reply quality remains unverified. [Gemini Models API](https://ai.google.dev/api/models) · [Structured outputs](https://ai.google.dev/gemini-api/docs/structured-output)
 
-### Azure Speech recognition and synthesis
+### Local speech recognition and Android synthesis
 
-To enable the backend endpoints, install the updated dependencies from the repository root with `.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt`. Use your existing [Azure Speech resource](https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices) or choose the Free F0 tier when available. Stop if only paid tiers are offered. Open **Keys and Endpoint**. Put one resource key in `AZURE_SPEECH_KEY` and its location identifier (for example, `centralindia`) in `AZURE_SPEECH_REGION` in the ignored `backend/.env`. Restart the backend with the usual Gemini and Supabase configuration. Both Azure fields can stay empty for a typed-only backend. The default voices are `ml-IN-SobhanaNeural` and `en-IN-NeerjaNeural`. Override them with `AZURE_TTS_VOICE_ML` and `AZURE_TTS_VOICE_EN` if needed.
-
-With the backend running, use a current Supabase test-user access token and the existing synthetic WAV fixtures to smoke-test both locales from the repository root in PowerShell 7:
+Install backend dependencies and prepare the local Whisper files. Run these commands in `backend/` after creating the virtual environment as described above:
 
 ```powershell
-$accessToken = Read-Host 'Supabase test-user access token' -MaskInput
-$auth = @{ Authorization = "Bearer $accessToken" }
-foreach ($locale in 'ml-IN','en-IN') {
-    $text = if ($locale -eq 'ml-IN') { 'നമസ്കാരം. സുഖമാണോ?' } else { 'Good morning. How are you?' }
-    Invoke-RestMethod "http://127.0.0.1:8000/v1/speech/transcriptions?locale=$locale" -Method Post -Headers $auth -ContentType 'audio/wav' -InFile "provider-fixtures/$locale.wav"
-    $body = @{locale=$locale;text=$text} | ConvertTo-Json
-    $audio = Invoke-RestMethod 'http://127.0.0.1:8000/v1/speech/synthesis' -Method Post -Headers $auth -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
-    [IO.File]::WriteAllBytes((Join-Path (Get-Location) "provider-fixtures/$locale-backend.wav"), [Convert]::FromBase64String($audio.audio_base64))
-    $audio | Select-Object locale,voice,duration_ms,@{n='Words';e={$_.word_timings.Count}},@{n='Visemes';e={$_.visemes.Count}}
-}
-Remove-Variable accessToken,auth
+..\.venv\Scripts\python.exe -m pip install 'torch==2.8.0+cpu' --index-url https://download.pytorch.org/whl/cpu
+..\.venv\Scripts\python.exe -m pip install -r requirements-local-models.txt
+..\.venv\Scripts\python.exe -m scripts.prepare_local_speech
 ```
 
-For direct diagnostics against Azure, use the following checks.
+The default selects Faster-Whisper with multilingual `small` for English and Malayalam-tuned Small v2 for Malayalam. Preparation converts a pinned public safetensors checkpoint to int8 using PyTorch. Inference uses CTranslate2. Both models are cached in ignored `.tooling/speech-models/` and loaded lazily. The HTTPS model download and conversion are one-time setup steps. Transcription keeps audio local to Android and the FastAPI host. The transcript sent to Gemini uses the authenticated conversation endpoint. Use one Uvicorn worker. One native transcription runs at a time. Timeout or client cancellation does not free its slot until inference ends. [Pinned Malayalam checkpoint](https://huggingface.co/arjunshajitech/whisper-small-malayalam-v2/tree/54fa40887457cca71012de70ef48524258bd60e2)
 
-Use an existing authorized Speech resource. Set `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` privately in the PowerShell process. The commands use Azure public-cloud regional endpoints. For private or custom endpoints use the resource's documented paths and network access. Put synthetic, consented WAV fixtures in ignored `provider-fixtures/` at the repository root. Use mono PCM, 16-bit, 16 kHz. Record an English and a Malayalam utterance under 30 seconds.
+`WHISPER_DEVICE=auto` tries CTranslate2 CUDA with int8/float16 and uses CPU int8 if CUDA fails. GPU requires the NVIDIA driver, CUDA 12 cuBLAS and cuDNN 9 binaries visible to the Python process. Use `WHISPER_DEVICE=cpu` for repeatable CPU-only runs. For an explicitly installed shared variant, use `WHISPER_MODEL` and set `WHISPER_MALAYALAM_MODEL=shared`. The prepare script accepts `--whisper` and `--shared-malayalam`. [Faster-Whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu) · [Malayalam checkpoint and evaluation](https://huggingface.co/sajilck/whisper-small-malayalam-v2)
+
+On Android, choose **Speech Recognition & Synthesis from Google** in system Text-to-speech settings and install offline **Malayalam (India)** and **English (India)** voice data if the phone offers them. Select a suitable voice and listen to the system preview. Android's Voice API exposes locale, quality and network requirements, with voice gender determined by listening to the installed voice. The app uses an installed offline, exact-locale voice and passes rendered audio through its existing player. It never automatically selects a network-only native voice. [Android TextToSpeech](https://developer.android.com/reference/android/speech/tts/TextToSpeech)
+
+For a non-commercial demo on a device without a supported offline voice, opt into the local Meta MMS fallback. After installing the local model dependencies above, run from `backend/`:
 
 ```powershell
-$region = $env:AZURE_SPEECH_REGION
-$headers = @{'Ocp-Apim-Subscription-Key'=$env:AZURE_SPEECH_KEY}
-foreach ($locale in 'ml-IN','en-IN') {
-    $url = "https://$region.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=$locale"
-    $result = Invoke-RestMethod $url -Method Post -Headers $headers -ContentType 'audio/wav; codecs=audio/pcm; samplerate=16000' -InFile "provider-fixtures/$locale.wav"
-    if ($result.RecognitionStatus -ne 'Success') { throw "$locale recognition failed" }
-    $result.DisplayText
-}
-$voices = Invoke-RestMethod "https://$region.tts.speech.microsoft.com/cognitiveservices/voices/list" -Headers $headers
-$voices | Where-Object Locale -In 'ml-IN','en-IN' | Select-Object Locale,ShortName
-$headers['X-Microsoft-OutputFormat'] = 'riff-16khz-16bit-mono-pcm'
-$voice = 'ml-IN-SobhanaNeural'
-if ($voice -notin $voices.ShortName) { throw 'Choose an available Malayalam voice from the list' }
-$ssml = "<speak version='1.0' xml:lang='ml-IN'><voice name='$voice'>നമസ്കാരം. സുഖമാണോ?</voice></speak>"
-Invoke-WebRequest "https://$region.tts.speech.microsoft.com/cognitiveservices/v1" -Method Post -Headers $headers -ContentType 'application/ssml+xml; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($ssml)) -OutFile 'provider-fixtures/ml-tts.wav'
+..\.venv\Scripts\python.exe -m scripts.prepare_local_speech --mms
 ```
 
-Repeat synthesis with an actual listed `en-IN` voice and English fixture text. Listen to both outputs and compare both STT transcriptions with the expected text. Microsoft's catalog lists Malayalam recognition and candidate Malayalam neural voices. Resource availability and quality require live testing. [Language catalog](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support) · [Short audio REST](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short) · [TTS REST](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech)
+Set `SPEECH_TTS_PROVIDER=mms` in `backend/.env` and restart the backend. Android still tries offline device synthesis first. MMS uses local CPU inference and has no viseme stream. Its English model speaks generic English, with no Indian-English accent guarantee. Meta MMS is CC BY-NC 4.0 and is suitable for the non-commercial demo. Review future licensing if the app's use changes. [Malayalam MMS model](https://huggingface.co/facebook/mms-tts-mal) · [English MMS model](https://huggingface.co/facebook/mms-tts-eng)
 
+The Android-only default is `SPEECH_TTS_PROVIDER=android`. The authenticated backend synthesis route returns a configuration error in that mode. The optional legacy Azure adapter remains available. Install `requirements-azure.txt` and explicitly set the STT and/or TTS selector to `azure` with both Azure settings only if authorized. Use [the phone guide](MEMBER_2_VOICE_TEST_GUIDE.md) for device acceptance and [provider switching notes](PROVIDER_SWITCHING.md) for rollback.
 ### Supabase Auth and PostgreSQL
 
 Use the authenticated smoke to exercise password sign-in and remote identity verification. Open the project's SQL editor under an authorized account and run `select current_database(), current_setting('server_version');` to verify PostgreSQL connectivity. The Phase 1 slice owns no application tables. Future persisted records will require versioned migrations and owner-scoped RLS with cross-account tests. [Supabase Auth JWTs](https://supabase.com/docs/guides/auth/jwts) · [RLS guide](https://supabase.com/docs/guides/database/postgres/row-level-security)
