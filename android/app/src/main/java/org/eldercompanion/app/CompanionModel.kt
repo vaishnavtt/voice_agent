@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.eldercompanion.app.companion.EntranceSession
 import org.eldercompanion.app.speech.Microphone
 import org.eldercompanion.app.speech.Mouth
 import org.eldercompanion.app.speech.Playback
@@ -28,6 +29,7 @@ internal class CompanionModel @JvmOverloads constructor(
     private val api: CompanionBackend = Api(),
     private val microphone: Recorder = Microphone(),
 ) : AndroidViewModel(application) {
+    val entrance = EntranceSession()
     private val playback = Playback(application)
     private var token: String? = null
     private var conversationId = UUID.randomUUID()
@@ -229,6 +231,7 @@ internal class CompanionModel @JvmOverloads constructor(
     }
 
     fun onBackground() {
+        entrance.finish()
         if (work != null) cancel()
     }
 

@@ -55,4 +55,5 @@
     <string name="error_no_speech">സംസാരം കണ്ടെത്തിയില്ല. വീണ്ടും റെക്കോർഡ് ചെയ്യുക.</string>
     <string name="error_playback">ശബ്ദം നിർത്തി. മറുപടി വീണ്ടും കേൾക്കാം.</string>
     <string name="error_speech">ശബ്ദസേവനം ലഭ്യമല്ല. ടൈപ്പ് ചെയ്യാനും മറുപടി വായിക്കാനും കഴിയും.</string>
+    <string name="skip_entrance">വരവ് ഒഴിവാക്കുക</string>
 </resources>

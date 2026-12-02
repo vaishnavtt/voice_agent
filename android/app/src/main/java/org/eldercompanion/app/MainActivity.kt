@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -70,6 +71,10 @@ private fun CompanionApp(model: CompanionModel) {
         context.createConfigurationContext(configuration).resources
     }
     val label: (Int) -> String = { resources.getString(it) }
+    val entranceFinished by remember(model) { derivedStateOf { model.entrance.finished } }
+    LaunchedEffect(model.inConversation, model.reducedMotion) {
+        if (model.inConversation || model.reducedMotion) model.entrance.finish()
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (model.inConversation) {
             if (granted) model.record() else model.microphoneDenied()
@@ -91,7 +96,17 @@ private fun CompanionApp(model: CompanionModel) {
             Column(frame.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Avatar(model.activity, model.mouth, model.reducedMotion, Modifier.size(241.dp))
+                val stageHeight = if (LocalConfiguration.current.screenHeightDp >= 760) 330.dp else 264.dp
+                Box(Modifier.fillMaxWidth().height(stageHeight)) {
+                    Avatar(model.activity, model.mouth, model.reducedMotion, Modifier.fillMaxSize(),
+                        entrance = model.entrance)
+                    if (!model.reducedMotion && !entranceFinished) {
+                        FilledTonalButton(model.entrance::finish,
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).heightIn(min = 48.dp)) {
+                            Text(label(R.string.skip_entrance))
+                        }
+                    }
+                }
                 Text(label(R.string.companion), style = MaterialTheme.typography.bodyLarge)
                 Text(label(R.string.welcome), Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineMedium)
@@ -173,7 +188,10 @@ private fun ConversationScreen(
             if (!keyboardOpen) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Avatar(model.activity, model.mouth, model.reducedMotion, Modifier.size(118.dp))
+                    val config = LocalConfiguration.current
+                    val stageHeight = if (config.screenHeightDp >= 720 && config.fontScale < 1.5f) 170.dp else 132.dp
+                    Avatar(model.activity, model.mouth, model.reducedMotion,
+                        Modifier.widthIn(max = 165.dp).width(stageHeight).height(stageHeight))
                     Column(Modifier.weight(1f)) {
                         Text(label(R.string.companion), Modifier.semantics { heading() },
                             style = MaterialTheme.typography.titleMedium)

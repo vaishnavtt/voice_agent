@@ -22,6 +22,15 @@ class TransportSmoke : Instrumentation() {
 
     override fun onStart() {
         val result = Bundle()
+        if (mode == "arrival") {
+            val check = runCatching { captureArrival(this) }
+            result.putString("stream", check.fold(
+                onSuccess = { "PASS: $it\n" },
+                onFailure = { "FAIL: ${it.javaClass.simpleName}: ${it.message}\n" },
+            ))
+            finish(if (check.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+            return
+        }
         if (mode == "portrait") {
             val check = runCatching { capturePortrait() }
             result.putString("stream", if (check.isSuccess) "PASS: Captured the companion view.\n"

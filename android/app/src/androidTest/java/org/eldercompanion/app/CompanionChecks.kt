@@ -20,7 +20,7 @@ import org.eldercompanion.app.speech.SPEECH_RATE
 import org.eldercompanion.app.speech.WaveAudio
 import org.json.JSONObject
 
-private fun fixtureToken(): String {
+internal fun fixtureToken(): String {
     val payload = JSONObject()
         .put("iss", "https://test.supabase.co/auth/v1")
         .put("aud", "authenticated").put("role", "authenticated")
