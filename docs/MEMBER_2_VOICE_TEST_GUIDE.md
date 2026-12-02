@@ -4,11 +4,20 @@
 
 ## APK and account
 
-- Use the combined APK or build from the local `integration/hackathon` checkpoint using JDK 17 and Android SDK 35. Record `git rev-parse HEAD` with the build. Follow [SETUP.md](SETUP.md) for the Gradle wrapper and public project settings. For this workspace run `. ./.tooling/configure-android-supabase.ps1` before Gradle. Other checkouts can set the documented `ORG_GRADLE_PROJECT_*` variables.
+- Clone the private repository as a collaborator, then use the signed combined APK shared by Member 1 or build on `integration/hackathon` with JDK 17 and Android SDK 35. The supplied APK was built from `55473cdd3791850b8bf9a5935396c3f455b0be8f`. Record `git rev-parse HEAD` if you build locally. Follow [SETUP.md](SETUP.md) for the public project settings and retain the debug origin `http://localhost:8000`.
 - Artifact: `android/app/build/outputs/apk/debug/app-debug.apk`.
 - Use the SHA-256 recorded for the combined artifact in [the completion status](PROJECT_COMPLETION_STATUS.md).
 - Confirm the digest with `Get-FileHash -Algorithm SHA256 <apk>` and check the signature with `apksigner verify --verbose <apk>`. A different local build or signing key will produce a different digest. Android requires a matching signing key to update an existing install. Ask before clearing an existing test installation because removal deletes its data.
-- Use a dedicated confirmed Supabase email/password account in the same project as FastAPI. Type the credentials on the device. Keep project configuration, passwords and all tokens out of recordings and logs. Only the public Supabase URL, publishable key and backend origin belong in the mobile build.
+- Use two dedicated confirmed Supabase email/password test accounts in the same project as FastAPI. Enter credentials directly on the device. Only the public Supabase URL, publishable key and backend origin belong in the mobile build.
+
+```powershell
+git clone --branch integration/hackathon https://github.com/vaishnavtt/voice_agent.git
+Set-Location voice_agent
+# If building locally, set the public Gradle settings in SETUP.md first.
+Set-Location android
+.\gradlew.bat :app:assembleDebug
+Set-Location ..
+```
 
 ## Backend connectivity
 
@@ -20,6 +29,8 @@ From the checkout root on the backend computer:
 
 ```powershell
 Set-Location backend
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
 ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
 ```
 
@@ -56,16 +67,18 @@ Mark each row PASS or FAIL, or record BLOCKED with the reason. Record English an
 | Capture limits | Start a fresh recording and leave it running. Verify it stops after at most 30 seconds. Cancel another recording and verify no transcript is sent. |
 | Failure and recovery | With a fictional draft visible, remove ADB reverse or disconnect the private network and try Send. Expect a readable failure and preserved input. Restore the connection and retry once, then verify idle. A disconnected USB route can still leave the phone's Internet working for Supabase. |
 | Handwriting | Sign in first. Open Write, select English and recognize a short sample using the installed language model. Review the candidates and choose one. Verify it opens the editable conversation composer and waits for Send. Repeat in Malayalam. Record the available model and recognition evidence independently for each language. |
-| AI reminder and repeat confirmation | Ask by voice for a daily fictional medicine reminder at an exact time. Verify that the companion asks for the missing name. Provide it through Write, review the candidate and tap Send. Open Reminders and verify the exact name, time, time zone and recurrence. Verify the list has no new reminder before confirmation. Grant notification and exact alarm permissions and confirm explicitly. Verify one cloud record and one device reminder under the correct account. Check that the companion only reports scheduling success after alarm registration. |
+| AI reminder and repeat confirmation | Ask by voice for a daily fictional medicine reminder a few minutes ahead in the displayed time zone. Verify that the companion asks for the missing name. Provide a fresh fictional name through Write, review the candidate and tap Send. Open Reminders and verify the exact name, time, time zone and recurrence. Check that no matching reminder exists before confirmation. Grant notification and exact alarm permissions and confirm once. Verify one cloud record and one device reminder under the correct account. Record the scheduling result shown by the companion, then wait for the notification. |
 | Cancellation and failure recovery | Cancel an unconfirmed draft and verify no reminder is created. Change a second draft's time and confirm only the latest version. For another fictional draft, deny exact alarms and confirm. Expect an explicit scheduling failure. Grant permission and use Retry alarm on the saved reminder. Confirm that the retry preserves the same local reminder and cloud ID. |
 | Manual reminder and notification | Add a fictional one-time reminder for two minutes ahead, edit it, then lock the phone. Wait for the generic notification at the edited time. Repeat with throwaway local reminders for Taken, Snooze and Skip. Verify owner-scoped activity, the ten-minute snooze, rescheduling of an enabled recurrence after reboot, and no alarm for a removed local reminder. Notification actions require the matching signed-in session. After reboot, sign in and use the app for these actions. Device edits and actions are local to this phone. |
 | Trusted contact and Help | Add a consenting test contact in Trusted contacts and mark it primary. Open Help, select the trusted contact and verify that the native dialer displays the correct number. Back out before calling. Do the same for the emergency dialer entry and back out before calling. |
-| Logout and account isolation | Sign out. Verify the empty sign-in form returns. Force-stop and reopen the app and verify it requests sign-in again. Sign in with a second approved test account. The second account cannot see the first account's conversation, drafts, local reminders or trusted contacts. |
+| Logout and account isolation | Sign out of Account A. Verify the empty sign-in form returns. Force-stop and reopen the app and verify it requests sign-in again. Sign in with Account B and verify you cannot see Account A's conversation, drafts, reminders or trusted contacts. Sign back in as Account A and verify its saved device reminder is still present. |
 | Accessibility | Try the main actions, handwriting review, reminder confirmation and Help with 150% system font size, TalkBack and reduced motion. Mark any clipped controls or missing focus labels. |
 
 ## Evidence and troubleshooting
 
 Record APK digest and commit, phone model and Android version, locale and voice, connection type, number of trials, expected and observed transcript quality, and approximate recording-to-transcript and reply-to-audio times. Capture only fictional content. Record failure status and request ID where shown. Include whether the mouth test used live visemes or WAV amplitude. Return the evidence privately to the team lead for the acceptance report.
+
+For the reminder run, record the fictional name, whether the cloud and device each showed one record, the due time, the first notification time, and the companion's scheduling result. Record each Taken, Snooze and Skip result separately. Record whether Account B could see Account A's records. Use the emulator evidence only for checks actually run there and keep physical-phone results in a separate column.
 
 - **Sign-in fails:** check email confirmation, Internet, and the APK's public Supabase project match. Supabase sign-in is independent of the USB FastAPI route.
 - **Sign-in works but Send fails:** check `/health`, `adb reverse --list`, the Gradle API origin and the terminal running FastAPI. Health is liveness. Run the authenticated conversation smoke for provider readiness.
