@@ -113,7 +113,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config = settings if settings is not None else get_settings()
         async with httpx.AsyncClient(transport=transport, follow_redirects=False,
-                                     timeout=httpx.Timeout(config.provider_timeout_seconds, connect=4),
+                                     timeout=httpx.Timeout(config.provider_timeout_seconds, connect=10),
                                      limits=httpx.Limits(max_connections=64)) as client:
             app.state.auth = SupabaseAuthenticator(client, config)
             app.state.conversations = ConversationService(GeminiProvider(client, config))

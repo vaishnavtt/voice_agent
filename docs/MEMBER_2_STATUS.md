@@ -2,8 +2,9 @@
 
 **Branch:** `feature/healthcare`  
 **Starting baseline commit:** `c4e3f8014de6f489a57bcd9bcbd9cc8aeacbb9e5`  
+**Latest published Member 2 commit:** `4fa5ecacfe0e6555499d795d26e78be44cc81db9`  
 **Member 1 reference checkpoints inspected:** `8423b876923e6da379ccd43a756a68f923bf46cd` and `ce33928c663ef4deb4a87e3c219143bd6536cd5f` (`origin/feature/ai-companion`, read-only)  
-**Overall Verdict:** **PARTIAL** — Ready for `feature/healthcare` branch publication; `39/39` backend tests (mocked HTTP transport), `6/6` Android unit tests, configured APK build, Android lint, and Supabase Auth health connectivity **PASSED**. Remote SQL migration, live 2-account RLS verification, physical-device signed-in acceptance, and GitHub push remain **BLOCKED** pending remote DB access/approval, test accounts, phone reconnection, and push approval.
+**Overall Verdict:** **PARTIAL** — Live Supabase PostgreSQL 17.12 verification **PASSED** (`202612020001_healthcare_core.sql` manually applied via SQL Editor; 2-account auth, cross-user RLS, direct Data API/RPC denial, composite FK enforcement, FastAPI CRUD, backend restart persistence, concurrent AI confirmation, and replay-after-delete all **PASSED**). Remaining items are migration-history reconciliation with Member 1, Supabase dashboard Security Advisor check, joint Member 1 AI branch integration, and final physical-device acceptance testing with the combined APK.
 
 ---
 
@@ -30,8 +31,9 @@
 | Android Lint | `.\gradlew.bat --no-daemon :app:lintDebug` | **Passed** (`lint-results-debug.html`, exit 0) | **PASSED** |
 | Supabase Auth Health | `GET https://qelmpbgbxrxzguriqeme.supabase.co/auth/v1/health` (with publishable key) | `{"version":"v2.199.0","name":"GoTrue",...}` | **PASSED** |
 | Git Hygiene | `git diff --check` & `git status --short --branch` | Clean; `.env`, `local.properties`, `.venv/` excluded | **PASSED** |
-| Remote DB Migration | `supabase/migrations/202612020001_healthcare_core.sql` | Reviewed & ready; awaiting explicit approval to apply | **BLOCKED** |
-| Live 2-Account RLS & Auth | FastAPI + Supabase Data API with Account A & Account B | Requires confirmed synthetic test accounts & applied migration | **BLOCKED** |
+| Remote DB Migration | `supabase/migrations/202612020001_healthcare_core.sql` (manual SQL Editor on PG 17.12) | All 4 tables + 2 RPCs verified present (`qelmpbgbxrxzguriqeme`) | **PASSED** (manual apply; CLI migration history reconciliation pending) |
+| Live 2-Account RLS & Auth | Synthetic Account A & B against `qelmpbgbxrxzguriqeme` | Distinct confirmed UUIDs, `AUTH_INVALID_PASSWORD` (400), `DIRECT_DATA_API_DENIAL` (`ins/upd/del/rpc=403`), `FASTAPI_CROSS_ACCOUNT_ISOLATION` (404), `DIRECT_DATA_API_RLS_AND_COMPOSITE_FK` (`reassign=403`, `cross_fk=409`) | **PASSED** (live Supabase) |
+| Live FastAPI CRUD & Restart | Two sequential `uvicorn` processes against `qelmpbgbxrxzguriqeme` | `LIVE_CONTACTS_AND_ATOMIC_PRIMARY`, `LIVE_REMINDERS_AND_EVENTS_CRUD` (`once`/`daily`/`weekly`, `taken`/`snoozed`/`skipped`), `BACKEND_RESTART_PERSISTENCE`, `LIVE_AI_CONFIRMATION_CONCURRENCY` (1 reminder), `LIVE_REPLAY_AFTER_DELETE` (`409 STALE_DRAFT`), synthetic cleanup | **PASSED** (live Supabase; fixture-assisted `InMemoryDraftStore`) |
 | Physical Device (Configured APK) | `adb devices -l` on Samsung `SM_A546E` (Android 16, SDK 36) | Initial unconfigured UI/EN-ML/Write-EN-model passed; currently disconnected (`List of devices attached` empty) | **PARTIAL / BLOCKED** |
 
 ---

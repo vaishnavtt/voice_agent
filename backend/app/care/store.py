@@ -428,6 +428,14 @@ class SupabaseCareStore:
     async def record_event(
         self, owner_id: UUID, access_token: str, reminder_id: UUID, req: ReminderEventCreate,
     ) -> ReminderEventRecord:
+        existing = await self._request(
+            "GET",
+            "/medicine_reminders",
+            access_token,
+            params={"id": f"eq.{reminder_id}", "owner_id": f"eq.{owner_id}", "select": "id"},
+        )
+        if not isinstance(existing, list) or not existing:
+            raise not_found("Reminder")
         body: dict[str, Any] = {
             "owner_id": str(owner_id),
             "reminder_id": str(reminder_id),
